@@ -90,6 +90,7 @@ targets:
         PRODUCT_NAME: Reflex
         GENERATE_INFOPLIST_FILE: NO
         ENABLE_PREVIEWS: NO
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
   # The vendored Atd driver executable (Vendor/AtdDriver/Sources/ReflexDriverCLI), built as a
   # command-line tool against the AIComputerDriver library product and embedded above.
   reflex-driver:
