@@ -42,7 +42,7 @@ final class VoiceInput {
         }
         self?.speech = speech
         self?.vad = vad
-        ReflexLog.logger("voice").info("speech ready: \(speech.descriptor.modelId)")
+        ReflexLog.logger("voice").notice("speech ready: \(speech.descriptor.modelId, privacy: .public)")
       } catch {
         ReflexLog.logger("voice").error("speech model failed: \(String(describing: error))")
         self?.preparing = nil
@@ -53,10 +53,12 @@ final class VoiceInput {
   func begin() {
     guard transcriber == nil else { return }
     guard let speech, let vad else {
+      log.notice("push-to-talk before the speech model is ready")
       panel.status = "Sprachmodell lädt noch…"
       prepare()
       return
     }
+    log.notice("listening")
     let transcriber = LiveTranscriber(
       speech: speech, vad: vad, settings: settings.live, language: settings.speechLanguage, mode: settings.speechMode)
     self.transcriber = transcriber
@@ -69,7 +71,9 @@ final class VoiceInput {
         guard let self else { return }
         switch event {
         case .partial(let text): self.panel.provisional = text
-        case .final(let text): self.panel.appendCommitted(text)
+        case .final(let text):
+          self.log.notice("final: \(text.count, privacy: .public) characters")
+          self.panel.appendCommitted(text)
         case .finished: self.finished()
         }
       }
@@ -77,8 +81,18 @@ final class VoiceInput {
     // One stream keeps the chunks in order (a Task per chunk would not).
     let (chunks, audio) = AsyncStream<[Float]>.makeStream()
     self.audio = audio
+    let log = self.log
     feeder = Task {
-      for await samples in chunks { await transcriber.feed(samples) }
+      var count = 0
+      var peak: Float = 0
+      for await samples in chunks {
+        count += samples.count
+        for s in samples where abs(s) > peak { peak = abs(s) }
+        await transcriber.feed(samples)
+      }
+      // Peak near 0 with seconds of audio = the microphone delivers silence.
+      log.notice(
+        "microphone stopped: \(Double(count) / 16_000, privacy: .public) s audio, peak \(peak, privacy: .public)")
       // Microphone stopped and every chunk delivered: commit now.
       await transcriber.stop()
     }

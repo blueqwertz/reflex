@@ -42,6 +42,8 @@ public final class Microphone: @unchecked Sendable {
     }
     let format = input.outputFormat(forBus: 0)
     guard format.sampleRate > 0, format.channelCount > 0 else { throw Failure.noInputFormat }
+    log.notice(
+      "microphone: \(format.channelCount, privacy: .public) ch, \(format.sampleRate, privacy: .public) Hz, voice processing \(input.isVoiceProcessingEnabled, privacy: .public)")
     guard let resampler = StreamingResampler(from: format) else { throw Failure.converterUnavailable }
     // ~50 ms buffers at the device rate.
     let bufferSize = AVAudioFrameCount(format.sampleRate / 20)
