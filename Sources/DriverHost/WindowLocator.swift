@@ -65,7 +65,15 @@ public enum WindowLocator {
         bounds: bounds,
         isOnScreen: (entry[kCGWindowIsOnscreen as String] as? NSNumber)?.boolValue ?? false)
     }
-    return all.filter(\.isOnScreen) + all.filter { !$0.isOnScreen }
+    // On-screen first, then titled windows: apps keep untitled helper windows on layer 0 (Notes
+    // has a 500x500 one at 0,400) that the driver cannot match to an AX window. Front-to-back
+    // order is kept within each group.
+    func rank(_ w: WindowInfo) -> Int {
+      (w.isOnScreen ? 0 : 2) + ((w.title?.isEmpty ?? true) ? 1 : 0)
+    }
+    return all.enumerated()
+      .sorted { (rank($0.element), $0.offset) < (rank($1.element), $1.offset) }
+      .map(\.element)
   }
 
   /// The window an action on `pid` should go to: its frontmost on-screen normal window.
