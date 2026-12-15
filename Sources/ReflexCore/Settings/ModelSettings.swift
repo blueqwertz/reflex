@@ -47,12 +47,22 @@ public struct EscalationThresholds: Codable, Sendable, Equatable {
   /// was plainly open and `next` said done with 0.93.
   public var nextDone: Double
   public var postconditionNotNo: Double
+  /// The plain "step worked" question at or above this also counts as done, as long as the
+  /// postcondition is not far below (`postconditionFloor`); so does `next` = done at
+  /// `nextDoneStrong` or above.
+  public var intentDone: Double
+  public var nextDoneStrong: Double
+  public var postconditionFloor: Double
 
   public init(
     groundingConfidence: Double = 0.85, groundingMargin: Double = 0.30, precondition: Double = 0.5,
     risk: Double = 0.5, postcondition: Double = 0.8, maxAttempts: Int = 2, anomaly: Double = 0.6,
-    boxConfidence: Double = 0.6, maxWaits: Int = 3, nextDone: Double = 0.85, postconditionNotNo: Double = 0.45
+    boxConfidence: Double = 0.6, maxWaits: Int = 3, nextDone: Double = 0.85, postconditionNotNo: Double = 0.45,
+    intentDone: Double = 0.8, nextDoneStrong: Double = 0.9, postconditionFloor: Double = 0.15
   ) {
+    self.intentDone = intentDone
+    self.nextDoneStrong = nextDoneStrong
+    self.postconditionFloor = postconditionFloor
     self.nextDone = nextDone
     self.postconditionNotNo = postconditionNotNo
     self.groundingConfidence = groundingConfidence
@@ -70,7 +80,7 @@ public struct EscalationThresholds: Codable, Sendable, Equatable {
 
   enum CodingKeys: String, CodingKey {
     case groundingConfidence, groundingMargin, precondition, risk, postcondition, maxAttempts, anomaly
-    case boxConfidence, maxWaits, nextDone, postconditionNotNo
+    case boxConfidence, maxWaits, nextDone, postconditionNotNo, intentDone, nextDoneStrong, postconditionFloor
   }
 
   /// Every field falls back to its start value, so stored settings decode after fields are added.
@@ -88,6 +98,9 @@ public struct EscalationThresholds: Codable, Sendable, Equatable {
     maxWaits = try c.decodeIfPresent(Int.self, forKey: .maxWaits) ?? d.maxWaits
     nextDone = try c.decodeIfPresent(Double.self, forKey: .nextDone) ?? d.nextDone
     postconditionNotNo = try c.decodeIfPresent(Double.self, forKey: .postconditionNotNo) ?? d.postconditionNotNo
+    intentDone = try c.decodeIfPresent(Double.self, forKey: .intentDone) ?? d.intentDone
+    nextDoneStrong = try c.decodeIfPresent(Double.self, forKey: .nextDoneStrong) ?? d.nextDoneStrong
+    postconditionFloor = try c.decodeIfPresent(Double.self, forKey: .postconditionFloor) ?? d.postconditionFloor
   }
 }
 

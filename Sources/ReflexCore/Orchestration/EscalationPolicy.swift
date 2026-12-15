@@ -75,16 +75,21 @@ public struct EscalationPolicy: Sendable, Equatable {
   /// `retryable` is false for steps that must not simply be repeated (irreversible, typing).
   public func judgePostAction(
     postcondition: Double?, anomaly: Double?, next: String?, attempt: Int, waits: Int, retryable: Bool,
-    nextDoneProbability: Double? = nil
+    nextDoneProbability: Double? = nil, intent: Double? = nil
   ) -> PostAction {
     if let anomaly, anomaly > thresholds.anomaly { return .escalate(.anomaly) }
     if let postcondition, postcondition >= thresholds.postcondition { return .done }
-    // System 1 itself is sure the step worked and the postcondition is merely unsure.
-    if next == "done", let p = nextDoneProbability, p >= thresholds.nextDone,
-      (postcondition ?? 1) >= thresholds.postconditionNotNo
+    // System 1 itself is sure the step worked and the postcondition is merely unsure (the
+    // postcondition was written before anyone saw the result and is often vague or compound).
+    let post = postcondition ?? 1
+    let nextDone = next == "done" ? (nextDoneProbability ?? 0) : 0
+    let intentOK = (intent ?? 0) >= thresholds.intentDone && next != "escalate" && next != "retry"
+    if post >= thresholds.postconditionFloor,
+      intentOK || nextDone >= thresholds.nextDoneStrong
     {
       return .done
     }
+    if post >= thresholds.postconditionNotNo, nextDone >= thresholds.nextDone { return .done }
     if next == "escalate" { return .escalate(.decisionRequested) }
     if next == "wait" || next == "done", waits < thresholds.maxWaits {
       // `done` with a weak postcondition: give the UI a moment before judging again.

@@ -40,7 +40,7 @@ import Testing
     #expect(options.map(\.label) == ["e1", "e2", "none"])
     #expect(first.state.contains("App: Notizen (com.apple.Notes)"))
     let post = try #require(await h.decision.requests.last)
-    #expect(post.questions.map(\.id) == ["postcondition", "anomaly", "next"])
+    #expect(post.questions.map(\.id) == ["postcondition", "intent", "anomaly", "next"])
     #expect(post.state.contains("Action just performed: press the element"))
     #expect(post.state.contains("Target: Knopf"))
   }
@@ -290,7 +290,7 @@ import Testing
     #expect(result.outcome == .succeeded)
     let requests = await h.decision.requests
     #expect(requests.count == 1)
-    #expect(requests[0].questions.map(\.id) == ["postcondition", "anomaly", "next"])
+    #expect(requests[0].questions.map(\.id) == ["postcondition", "intent", "anomaly", "next"])
   }
 
   @Test func planningUsesSystem2() async throws {

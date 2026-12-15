@@ -67,6 +67,26 @@ func main() async -> Int32 {
     skipped.prefix(10).forEach { print("  \($0)") }
     return 1
   }
+  if args.has("show") {
+    // Per case: every answer of the replayed model, for questions the log never asked too.
+    for c in cases {
+      let step = c.request.state.split(separator: "\n").first { $0.hasPrefix("Current step:") } ?? ""
+      do {
+        let result = try await decision.decide(c.request)
+        let answers = c.request.questions.map { q -> String in
+          switch result.answers[q.id] {
+          case .yesNo(let p)?: return "\(q.id)=\(String(format: "%.2f", p))"
+          case .choice(let choice, _, let probs)?: return "\(q.id)=\(choice) \(String(format: "%.2f", probs[choice] ?? 0))"
+          default: return "\(q.id)=-"
+          }
+        }
+        print("\(c.taskId)/\(c.stepId ?? "-") \(step.dropFirst(14)) | \(answers.joined(separator: " "))")
+      } catch {
+        print("\(c.taskId)/\(c.stepId ?? "-") failed: \(error)")
+      }
+    }
+    return 0
+  }
   print("\(cases.count) decisions, recorded with \(Set(cases.map(\.recordedModel)).sorted().joined(separator: ", "))")
   var report = await DecisionReplay.run(cases, against: decision) { i, n in
     FileHandle.standardError.write(Data("\r\(i)/\(n)".utf8))

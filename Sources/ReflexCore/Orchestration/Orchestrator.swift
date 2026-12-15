@@ -592,7 +592,8 @@ public actor Orchestrator {
       let verdict = policy.judgePostAction(
         postcondition: r2[StateComposer.QuestionID.postcondition]?.yesProbability,
         anomaly: r2[StateComposer.QuestionID.anomaly]?.yesProbability, next: nextChoice,
-        attempt: attempt, waits: waits, retryable: isRetryable, nextDoneProbability: doneProbability)
+        attempt: attempt, waits: waits, retryable: isRetryable, nextDoneProbability: doneProbability,
+        intent: r2[StateComposer.QuestionID.intent]?.yesProbability)
       if verdict == .wait {
         waits += 1
         try await sleep(.milliseconds(400 * waits))

@@ -183,9 +183,14 @@ struct StatusPillView: View {
           removal: .push(from: .top).combined(with: .opacity)))
 
       if model.showMindBadge, model.confirmPrompt == nil, let mind = model.status.mind {
-        Text(mind.rawValue)
-          .font(.system(size: 10, weight: .semibold, design: .monospaced))
-          .foregroundStyle(.white.opacity(0.55))
+        // System 2 thinks (brain), System 1 looks and acts (bolt). The symbol morphs on a switch.
+        Image(systemName: mind == .system2 ? "brain" : "bolt.fill")
+          .font(.system(size: 12, weight: .semibold))
+          .foregroundStyle(mind == .system2 ? Color.purple.opacity(0.9) : Color.orange.opacity(0.9))
+          .contentTransition(.symbolEffect(.replace.downUp))
+          .symbolEffect(.pulse, options: .repeating, isActive: model.dot == .thinking || model.dot == .acting)
+          .frame(width: 16)
+          .help(mind == .system2 ? "System 2 (Planen)" : "System 1 (Sehen und Handeln)")
           .transition(.blurReplace)
       }
 

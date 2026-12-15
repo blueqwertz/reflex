@@ -14,6 +14,7 @@ public enum StateComposer {
     public static let postcondition = "postcondition"
     public static let anomaly = "anomaly"
     public static let next = "next"
+    public static let intent = "intent"
   }
 
   public static func actionSummary(_ action: Action) -> String {
@@ -152,6 +153,12 @@ public enum StateComposer {
       images: observation.screenshot.map { [$0.image] } ?? [],
       questions: [
         Question(id: QuestionID.postcondition, instructions: step.postcondition, kind: .yesNo()),
+        // The same judgment in plain words: Jev rates a vague or compound postcondition low even
+        // when the step plainly worked, but answers this one well.
+        Question(
+          id: QuestionID.intent,
+          instructions: "The step \"\(step.intent)\" has worked: the screen shows its result.",
+          kind: .yesNo()),
         Question(
           id: QuestionID.anomaly,
           instructions:

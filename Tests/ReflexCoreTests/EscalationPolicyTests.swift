@@ -47,8 +47,14 @@ import Testing
   /// The orf.at case: page open, `next` done 0.93, compound postcondition only 0.55.
   @Test func confidentDoneWithUnsurePostconditionIsDone() throws {
     #expect(policy.judgePostAction(postcondition: 0.55, anomaly: 0.05, next: "done", attempt: 1, waits: 0, retryable: false, nextDoneProbability: 0.93) == .done)
+    // The headline case: next done 0.94, postcondition 0.2 → done; the search that never ran
+    // (postcondition 0.01, next done 0.77) is not.
+    #expect(policy.judgePostAction(postcondition: 0.2, anomaly: 0.05, next: "done", attempt: 1, waits: 0, retryable: false, nextDoneProbability: 0.94) == .done)
+    #expect(policy.judgePostAction(postcondition: 0.01, anomaly: 0.05, next: "done", attempt: 1, waits: 0, retryable: false, nextDoneProbability: 0.77) == .wait)
+    #expect(policy.judgePostAction(postcondition: 0.3, anomaly: 0.05, next: "wait", attempt: 1, waits: 0, retryable: false, intent: 0.9) == .done)
+    #expect(policy.judgePostAction(postcondition: 0.05, anomaly: 0.05, next: "wait", attempt: 1, waits: 0, retryable: false, intent: 0.9) == .wait)
     // A clear no stays a failure, a weak done still waits.
-    #expect(policy.judgePostAction(postcondition: 0.2, anomaly: 0.05, next: "done", attempt: 1, waits: 0, retryable: false, nextDoneProbability: 0.93) == .wait)
+    #expect(policy.judgePostAction(postcondition: 0.1, anomaly: 0.05, next: "done", attempt: 1, waits: 0, retryable: false, nextDoneProbability: 0.93) == .wait)
     #expect(policy.judgePostAction(postcondition: 0.55, anomaly: 0.05, next: "done", attempt: 1, waits: 0, retryable: false, nextDoneProbability: 0.7) == .wait)
     // Stored thresholds without the new fields decode with their start values.
     let old = #"{"groundingConfidence":0.9,"groundingMargin":0.3,"precondition":0.5,"risk":0.5,"postcondition":0.8,"maxAttempts":2,"anomaly":0.6,"boxConfidence":0.6,"maxWaits":3}"#
