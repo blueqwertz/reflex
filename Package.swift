@@ -80,7 +80,7 @@ products += [
 targets += [
   .target(
     name: "OverlayUI",
-    dependencies: ["ReflexCore", .product(name: "OCUCursor", package: "OCUCursor")],
+    dependencies: ["ReflexCore", kit, .product(name: "OCUCursor", package: "OCUCursor")],
     swiftSettings: strict),
   .target(
     name: "InputUI",
@@ -96,6 +96,7 @@ targets += [
     dependencies: [
       "ReflexCore", "Perception", "Actuation", "DriverHost", "Minds", "OverlayUI", "InputUI",
       kit, .product(name: "KeyboardShortcuts", package: "KeyboardShortcuts"),
+      .product(name: "OCUCursor", package: "OCUCursor"),
     ],
     swiftSettings: strict),
 ]

@@ -1,0 +1,105 @@
+import AIComputerDriverKit
+import AppKit
+import OCUCursor
+import ReflexCore
+
+/// The orchestrator's `AgentPresenter`: drives the status pill and the virtual cursor.
+@MainActor
+public final class OverlayPresenter: AgentPresenter {
+  public let pillModel = StatusPillModel()
+  private let panel: StatusPillPanel
+  private var pendingConfirm: CheckedContinuation<Bool, Never>?
+  private var hideWork: DispatchWorkItem?
+
+  /// Called by the Stop button. The owner cancels the task; `stopRequested()` ends a pending
+  /// confirmation.
+  public var onStop: @MainActor () -> Void = {}
+  public var cursorEnabled = true {
+    didSet {
+      VisualCursorConfiguration.current.enabled = cursorEnabled
+      if !cursorEnabled { VirtualCursor.reset() }
+    }
+  }
+
+  public init(language: String = "de", showMindBadge: Bool = true) {
+    panel = StatusPillPanel(model: pillModel)
+    pillModel.german = language.lowercased().hasPrefix("de")
+    pillModel.showMindBadge = showMindBadge
+    pillModel.onStop = { [weak self] in
+      self?.stopRequested()
+      self?.onStop()
+    }
+    pillModel.onConfirm = { [weak self] ok in self?.answerConfirm(ok) }
+  }
+
+  // MARK: AgentPresenter
+
+  public func update(_ status: AgentStatus) async {
+    show(status)
+  }
+
+  public func confirm(_ prompt: String) async -> Bool {
+    answerConfirm(false)  // never two at once
+    pillModel.confirmPrompt = prompt
+    present()
+    return await withCheckedContinuation { continuation in
+      pendingConfirm = continuation
+    }
+  }
+
+  public func pointAt(_ point: DriverPoint, click: Bool) async {
+    guard cursorEnabled else { return }
+    let p = CGPoint(x: point.x, y: point.y)
+    if click {
+      VirtualCursor.click(at: p)
+    } else {
+      VirtualCursor.move(to: p)
+    }
+  }
+
+  // MARK: Control
+
+  public func show(_ status: AgentStatus) {
+    pillModel.status = status
+    present()
+    let dot = StatusDot(status)
+    if dot.fadesOut {
+      scheduleHide(after: 2)
+      VirtualCursor.reset()
+    } else if dot == .error {
+      scheduleHide(after: 6)
+    }
+  }
+
+  /// Stop pressed (button or kill switch): a pending confirmation counts as "cancel".
+  public func stopRequested() {
+    answerConfirm(false)
+  }
+
+  public func hide() {
+    hideWork?.cancel()
+    panel.orderOut(nil)
+  }
+
+  private func answerConfirm(_ ok: Bool) {
+    guard let continuation = pendingConfirm else { return }
+    pendingConfirm = nil
+    pillModel.confirmPrompt = nil
+    continuation.resume(returning: ok)
+  }
+
+  private func present() {
+    hideWork?.cancel()
+    panel.reposition()
+    panel.orderFrontRegardless()
+  }
+
+  private func scheduleHide(after seconds: TimeInterval) {
+    hideWork?.cancel()
+    let work = DispatchWorkItem { [weak self] in
+      MainActor.assumeIsolated { self?.panel.orderOut(nil) }
+    }
+    hideWork = work
+    DispatchQueue.main.asyncAfter(deadline: .now() + seconds, execute: work)
+  }
+}

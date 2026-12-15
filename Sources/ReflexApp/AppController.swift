@@ -1,0 +1,186 @@
+import AIComputerDriverKit
+import AppKit
+import InputUI
+import OCUCursor
+import OverlayUI
+import ReflexCore
+
+/// Owns the app's long-lived parts and wires them together: menu bar item, onboarding,
+/// hot keys, command panel, push-to-talk, status pill, and (from `AppController+Task.swift`)
+/// the task pipeline.
+@MainActor
+final class AppController {
+  let log = ReflexLog.logger("app")
+  let settingsStore = SettingsStore()
+  var settings: ReflexSettings
+  let secrets: any SecretStore = KeychainSecretStore()
+
+  let panelModel = CommandPanelModel()
+  lazy var panel = CommandPanel(model: panelModel)
+  lazy var presenter = OverlayPresenter(language: settings.language, showMindBadge: settings.showMindBadge)
+  lazy var onboarding = OnboardingWindowController(secrets: secrets)
+  private var statusItem: NSStatusItem?
+  private var hotkeys: HotkeyController?
+  private var rightOption: RightOptionMonitor?
+
+  /// The running task, if any. Cancelling it stops the orchestrator at its next checkpoint.
+  var currentTask: Task<Void, Never>?
+  /// Hooks set by the voice pipeline (`AppController+Voice.swift`).
+  var voice: VoiceInput?
+
+  init() {
+    settings = settingsStore.load()
+  }
+
+  func start() {
+    VisualCursorConfiguration.current = VisualCursorConfiguration(enabled: true)
+    installStatusItem()
+    panelModel.onSubmit = { [weak self] request in self?.submit(request) }
+    panelModel.onCancel = { [weak self] in self?.escapePressed() }
+    presenter.onStop = { [weak self] in self?.stopTask(reason: "stop button") }
+    hotkeys = HotkeyController(
+      onOpenPanel: { [weak self] in self?.togglePanel() },
+      onKill: { [weak self] in self?.stopTask(reason: "kill switch") })
+    let monitor = RightOptionMonitor(
+      onPress: { [weak self] in self?.pushToTalkPressed() },
+      onRelease: { [weak self] in self?.pushToTalkReleased() })
+    monitor.start()
+    rightOption = monitor
+    setUpVoice()
+    if !onboarding.isComplete { onboarding.show() }
+  }
+
+  func shutdown() {
+    stopTask(reason: "quit")
+    rightOption?.stop()
+    shutdownPipeline()
+  }
+
+  // MARK: Panel
+
+  func togglePanel() {
+    if panel.isVisible {
+      panel.dismiss()
+    } else {
+      panel.present()
+    }
+  }
+
+  private func escapePressed() {
+    if currentTask != nil {
+      stopTask(reason: "escape")
+    } else {
+      panelModel.clear()
+      panel.dismiss()
+    }
+  }
+
+  private func submit(_ request: String) {
+    guard currentTask == nil else { return }
+    panelModel.clear()
+    panel.dismiss()
+    startTask(request)
+  }
+
+  func stopTask(reason: String) {
+    presenter.stopRequested()
+    guard let task = currentTask else { return }
+    log.notice("stopping task: \(reason)")
+    task.cancel()
+  }
+
+  // MARK: Push-to-talk
+
+  private func pushToTalkPressed() {
+    guard currentTask == nil else { return }
+    if !panel.isVisible { panel.present() }
+    voice?.begin()
+  }
+
+  private func pushToTalkReleased() {
+    voice?.end()
+  }
+
+  // MARK: Menu bar
+
+  private func installStatusItem() {
+    let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
+    item.button?.image = NSImage(systemSymbolName: "cursorarrow.rays", accessibilityDescription: "Reflex")
+    let menu = NSMenu()
+    menu.addItem(withTitle: "Aufgabe eingeben…", action: #selector(MenuTarget.openPanel), keyEquivalent: "")
+    menu.addItem(withTitle: "Stop", action: #selector(MenuTarget.stop), keyEquivalent: "")
+    menu.addItem(.separator())
+    menu.addItem(withTitle: "Einstellungen…", action: #selector(MenuTarget.openSettings), keyEquivalent: ",")
+    menu.addItem(withTitle: "Verlauf…", action: #selector(MenuTarget.openHistory), keyEquivalent: "")
+    menu.addItem(withTitle: "Einrichtung…", action: #selector(MenuTarget.openOnboarding), keyEquivalent: "")
+    let debug = NSMenu()
+    debug.addItem(withTitle: "Cursor-Demo", action: #selector(MenuTarget.cursorDemo), keyEquivalent: "")
+    debug.addItem(withTitle: "Pillen-Demo", action: #selector(MenuTarget.pillDemo), keyEquivalent: "")
+    debug.addItem(withTitle: "Notizen-Demo (fester Plan)", action: #selector(MenuTarget.notesDemo), keyEquivalent: "")
+    let debugItem = NSMenuItem(title: "Debug", action: nil, keyEquivalent: "")
+    debugItem.submenu = debug
+    menu.addItem(.separator())
+    menu.addItem(debugItem)
+    menu.addItem(.separator())
+    menu.addItem(withTitle: "Reflex beenden", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+    let target = MenuTarget(controller: self)
+    for entry in menu.items + debug.items where entry.action != #selector(NSApplication.terminate(_:)) {
+      entry.target = target
+    }
+    menuTarget = target
+    item.menu = menu
+    statusItem = item
+  }
+
+  private var menuTarget: MenuTarget?
+
+  // MARK: Debug demos (§9 M1)
+
+  func cursorDemo() {
+    // Fly to the screen center, click, then to a corner and rest. Points are global top-left.
+    guard let screen = NSScreen.main else { return }
+    let f = screen.frame
+    let center = CGPoint(x: f.midX, y: f.height / 2)
+    VirtualCursor.move(to: center)
+    VirtualCursor.click(at: CGPoint(x: center.x + 220, y: center.y - 140))
+    VirtualCursor.settle(at: CGPoint(x: center.x - 260, y: center.y + 120))
+  }
+
+  func pillDemo() {
+    let steps: [(AgentStatus, Double)] = [
+      (AgentStatus(phase: .planning, activity: StatusText(language: settings.language).planning, mind: .system2), 0),
+      (AgentStatus(phase: .acting, activity: "Öffne App", target: "Notizen", mind: .system1), 1.5),
+      (AgentStatus(phase: .acting, activity: "Klicke", target: "Neue Notiz", mind: .system1), 3),
+      (AgentStatus(phase: .checking, activity: "Prüfe Ergebnis…", mind: .system1), 4.5),
+      (AgentStatus(phase: .done, activity: "Fertig"), 6),
+    ]
+    let presenter = self.presenter
+    Task { @MainActor in
+      var elapsed = 0.0
+      for (status, at) in steps {
+        try? await Task.sleep(for: .seconds(at - elapsed))
+        elapsed = at
+        presenter.show(status)
+      }
+      try? await Task.sleep(for: .seconds(2.5))
+      let ok = await presenter.confirm("Senden an Anna?")
+      presenter.show(AgentStatus(phase: ok ? .done : .stopped, activity: ok ? "Bestätigt" : "Abgebrochen"))
+    }
+  }
+}
+
+/// Objective-C target for the menu items (AppController itself stays a plain Swift class).
+@MainActor
+final class MenuTarget: NSObject {
+  unowned let controller: AppController
+  init(controller: AppController) { self.controller = controller }
+
+  @objc func openPanel() { controller.panel.present() }
+  @objc func stop() { controller.stopTask(reason: "menu") }
+  @objc func openSettings() { controller.showSettings() }
+  @objc func openHistory() { controller.showHistory() }
+  @objc func openOnboarding() { controller.onboarding.show() }
+  @objc func cursorDemo() { controller.cursorDemo() }
+  @objc func pillDemo() { controller.pillDemo() }
+  @objc func notesDemo() { controller.runNotesDemo() }
+}
