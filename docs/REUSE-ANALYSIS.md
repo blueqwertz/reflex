@@ -44,9 +44,9 @@ Der native Teil (`apps/macos`, ~196k Zeilen Swift) ist ein eigenes SwiftPM-Paket
 
 Bestätigt die Entscheidung aus dem Handoff (§2). `Core/PeekabooVisualizer` (~3.100 Zeilen) wäre ein Paket für sich, hängt aber an `PeekabooFoundation` und `PeekabooProtocols`. Gegenüber dem Cursor aus open-computer-use bringt es nichts Zusätzliches, was das MVP braucht. Für später interessant: `ClickAnimationView`, `ElementHighlightView`, `VisualizerDesign` (Liquid-Glass-Werte).
 
-### AXorcist (MIT): **voraussichtlich nicht mehr nötig**
+### AXorcist (MIT): **gestrichen**
 
-Im Handoff als AX-Bibliothek gesetzt. Der Atd-Treiber bringt seine eigene, schlankere AX-Schicht mit, inklusive Menüpfaden, Text schreiben und Scrollen. Zwei AX-Schichten wären doppelter Code. AXorcist bleibt nur als Option, falls wir **AX-Observer** für das Warten nach einer Aktion brauchen (§8.6). Der Atd-Treiber nutzt keine AX-Observer. → **Entscheidung nötig, siehe §5.**
+Im Handoff als AX-Bibliothek gesetzt. Der Atd-Treiber bringt seine eigene, schlankere AX-Schicht mit, inklusive Menüpfaden, Text schreiben und Scrollen. Zwei AX-Schichten wären doppelter Code. AXorcist bleibt nur als Option, falls wir **AX-Observer** für das Warten nach einer Aktion brauchen (§8.6). Der Atd-Treiber nutzt keine AX-Observer. → **Gestrichen, siehe §5.**
 
 ### agent-desktop (Apache-2.0, Rust): **nur Referenz**
 
@@ -109,11 +109,11 @@ Der Treiber als eigener Prozess hat zwei Vorteile: Ein Absturz in privaten SkyLi
 | Upstream entwickelt sich weiter | Beide Projekte sind sehr aktiv (Commits vom 12.12.2026). | Fester Commit in `UPSTREAM.md`, Updates bewusst per Diff. |
 | Nicht verifiziert | Alles hier stammt aus dem Lesen des Codes. Ob die Teile auf macOS 26 mit Xcode 26 sauber bauen, ist **ungeprüft**. | M0/M2 auf dem Mac: zuerst den Treiber allein bauen und mit `snapshot` gegen Finder testen. |
 
-## 5. Offene Entscheidungen für dich
+## 5. Entscheidungen (15.12.2026)
 
-1. **AXorcist streichen?** Empfehlung: ja, solange der Atd-Treiber reicht. Spart eine Abhängigkeit samt Commander.
-2. **Handoff anpassen:** §3 (Bausteine) und §4 (Architektur) auf „Atd-Treiber als Hilfsprozess + OCU-Cursor“ umstellen. Ich habe das Handoff bewusst noch nicht geändert.
-3. **Status-Pille:** selbst bauen (Empfehlung) oder Teile der Atd-Island herauslösen (aufwendig, ~18k Zeilen mit vielen Abhängigkeiten).
+1. **AXorcist gestrichen.** Der Atd-Treiber reicht; AXorcist bleibt nur Reserve für AX-Observer.
+2. **Status-Pille wird selbst gebaut**, Optik nach Atds Island.
+3. **Handoff angepasst** (Revision 1: §2, §3, §4, §6.5, §7, §8, §9, §12, §13).
 
 ## 6. Vorgeschlagene Reihenfolge (ersetzt M0–M2 teilweise)
 

@@ -2,6 +2,8 @@
 
 > Zweck dieses Dokuments: vollständiger Kontext für einen Coding Agent, der die erste lauffähige Version baut.
 > Stand: 15.12.2026. Alles mit **(prüfen)** ist nicht verifiziert und muss vor der Nutzung gegen Doku/Code geprüft werden.
+>
+> **Revision 1 (15.12.2026):** §2–§4 (und abhängige Stellen in §6.5, §7, §8, §9, §12, §13) nach der Code-Analyse der Referenz-Projekte überarbeitet (Details und Begründung: [`REUSE-ANALYSIS.md`](REUSE-ANALYSIS.md)). Kurz: Wahrnehmung und Ausführung kommen 1:1 aus dem **Computer-use-Treiber von Atd** (eigener Hilfsprozess), der virtuelle Cursor 1:1 aus **open-computer-use**. **AXorcist entfällt.** Die Status-Pille bauen wir selbst.
 
 ---
 
@@ -33,10 +35,13 @@ Begründung:
 5. **Latenz.** System 1 lebt von ~100 ms pro Entscheidung. In-Process-Aufrufe über eine schlanke AX-Bibliothek sind besser als Umwege über CLI/XPC.
 6. **Verständlichkeit.** Eine kleine Codebasis, die man komplett versteht, ist für Iteration und Debugging wertvoller.
 
-Was wir trotzdem von Peekaboo lernen sollen (Code lesen, nicht importieren):
-- Visualizer: gleitender Cursor + Klick-Ring-Animationen, Liquid-Glass-Styling auf macOS 26 (`docs/visualizer.md`, Views wie `ClickAnimationView`, `MouseTrailView`).
-- Strategie für Input-Zustellung im Hintergrund (ohne Fokus zu stehlen) und Umgang mit veralteten Element-IDs.
-- Optional als **Notfall-Werkzeug**: die Peekaboo-CLI kann zur Laufzeit für Spezialfälle aufgerufen werden. Nicht für v1 nötig.
+Was wir trotzdem von Peekaboo lernen können (Code lesen, nicht importieren):
+- Visualizer-Details für später: `ClickAnimationView`, `ElementHighlightView`, Liquid-Glass-Werte in `VisualizerDesign` (`docs/visualizer.md`).
+- Umgang mit veralteten Element-IDs.
+
+**Ergänzung (Revision 1):** Dieselbe Abwägung wurde für **open-computer-use** und **Atd** gemacht. Beide als Ganzes einzubinden passt aus denselben Gründen nicht (eigene Laufzeit, Text-Ausgabe für LLMs, viel Ballast). Je ein klar abgegrenzter Teil passt aber 1:1:
+- **Atd** (MIT): `AIComputerDriver` + `AIComputerDriverKit` + das 6-Zeilen-CLI, ~3.700 Zeilen, nur Apple-Frameworks. Festes Codable-Protokoll (`snapshot`, `perform`, `capture`, `probe`, `cancel`), strukturierte Elemente, Aktionen inkl. Menüpfad, Text, Scrollen, CGEvent- und SkyLight-Wege.
+- **open-computer-use** (MIT): `SoftwareCursorOverlay`, `CursorMotionModel`, `SoftwareCursorGlyphRenderer`, `CursorWindowAnchor` (+ Enum `MouseButtonKind`), ~3.100 Zeilen.
 
 ---
 
@@ -44,19 +49,27 @@ Was wir trotzdem von Peekaboo lernen sollen (Code lesen, nicht importieren):
 
 | Bereich | Baustein | Lizenz | Einbindung | Anmerkung |
 |---|---|---|---|---|
-| AX lesen/handeln | **AXorcist** (github.com/openclaw/AXorcist) | MIT | SPM `from: "0.2.2"` **(Version prüfen)** | macOS 14+. Query mit Matching (exact/contains/regex/prefix/suffix), Aktionen inkl. AXPress, `setFocusedValue`, Observer (AXValueChanged, AXFocusedUIElementChanged), rekursives `collectAll`. Einzige Abhängigkeit: Commander 0.3.0. |
-| Globaler Hotkey | **KeyboardShortcuts** (sindresorhus) | MIT | SPM | `onKeyDown`/`onKeyUp` → Push-to-talk (halten = aufnehmen). Mit Recorder-UI für Einstellungen. |
-| Spracheingabe | **Apple SpeechAnalyzer / SpeechTranscriber** (macOS 26, **(prüfen)**) | Apple SDK | – | Kein Fremdpaket, on-device. Fallback: **WhisperKit** (argmaxinc, MIT **(prüfen)**). Referenz-App: **Spit** (Draxo-io/spit, MIT, Hotkey + WhisperKit). |
-| Screenshots | **ScreenCaptureKit** | Apple SDK | – | Eigene Fenster per `SCContentFilter` ausschließen (siehe §8). |
-| Virtueller Cursor | eigen, Vorlage **open-computer-use** (iFurySt/open-codex-computer-use, MIT, `SoftwareCursorOverlay`, Cursor-Motion-Model aus Reverse Engineering von Codex Computer Use) und Peekaboo-Visualizer (MIT) | MIT | Code lesen/adaptieren | Lizenzhinweise bei übernommenem Code im Repo ablegen (`THIRD_PARTY_NOTICES.md`). |
-| Eingabe-Panel | eigen (~50–100 Zeilen) | – | – | `NSPanel` mit `.nonactivatingPanel`, `.floating`, randlos, schließt bei Fokusverlust/Escape. |
-| Status-Badge | eigen (SwiftUI) | – | – | Siehe §7. Agent-Bubble/Orb erst nach dem MVP. |
+| AX lesen/handeln, CGEvent-Fallback, Off-Space-Capture | **Atd-Treiber** (`JUNERDD/Atd`, `apps/macos/Sources/AIComputerDriver{,Kit}`, `AtdComputerDriverCLI`) | MIT | **Vendoring 1:1** nach `Vendor/AtdDriver`, gebaut als Hilfsprozess `reflex-driver` in `Contents/MacOS` | Eigener Prozess: Absturz in privaten AX/SkyLight-Aufrufen trifft die App nicht; erbt die TCC-Rechte, weil die App ihn startet. Kommunikation über stdin/stdout mit längen-präfixierten JSON-Frames. |
+| Host-Seite des Treibers | Atd `AIShell/Computer/Engines/Driver/DriverClient.swift` + `DriverProcess.swift` | MIT | **adaptieren** (~390 Z.) | `AICore`-Bezüge (Logging, Hilfstypen) durch eigene ersetzen. |
+| Globaler Hotkey | **KeyboardShortcuts** (sindresorhus) | MIT | SPM | Für ⌥Space und den Kill-Switch, mit Recorder-UI für Einstellungen. |
+| Push-to-talk (Modifier halten) | eigen (~80 Z.), Vorlage Atd `Hotkeys/ModifierTapMonitor.swift` und Spit `HotkeyManager.swift` | – | Code lesen | Reine Modifier-Tasten (rechte ⌥) gehen nicht mit KeyboardShortcuts: globaler `NSEvent`-Monitor auf `.flagsChanged` (braucht Bedienungshilfen, haben wir ohnehin). |
+| Spracheingabe | **Apple SpeechAnalyzer / SpeechTranscriber** (macOS 26, **(prüfen)**) | Apple SDK | – | Kein Fremdpaket, on-device. Fallback: `SFSpeechRecognizer` nach Vorlage Spit `LiveSpeechRecognizer.swift` (MIT). WhisperKit nur, falls beides nicht reicht. |
+| Screenshots | **ScreenCaptureKit** | Apple SDK | – | Eigene Fenster per `SCContentFilter` ausschließen (siehe §8). Für Fenster auf anderen Spaces: `capture` des Atd-Treibers. |
+| Virtueller Cursor | **open-computer-use** (`iFurySt/open-codex-computer-use`, Cursor-Dateien s. §2) | MIT | **Vendoring 1:1** nach `Vendor/OCUCursor` | Einzige Patches: Steuerung über eigene Konfiguration statt `OPEN_COMPUTER_USE_*`-Umgebungsvariablen, nötige Typen `public`. |
+| Eingabe-Panel | eigen (~150 Zeilen) | – | – | `NSPanel` mit `.nonactivatingPanel`, `.floating`, randlos, schließt bei Fokusverlust/Escape. |
+| Status-Pille | eigen (SwiftUI, ~300 Zeilen) | – | – | Siehe §7. Optik abschauen bei Atd `Island/IslandWorkingGlow`, `IslandLoadingGlow`, `IslandSpinnerView`; **nicht** übernehmen (Atds Island ~18k Zeilen, eng verwoben). Agent-Bubble/Orb erst nach dem MVP. |
+| Onboarding / Berechtigungen | eigen, Vorlagen open-computer-use `PermissionOnboardingApp.swift`, Atd `PermissionGuide/StaleGrantRecovery.swift` | MIT | Code lesen/adaptieren | Erkennung „veralteter“ TCC-Rechte nach Rebuild (§8.1). |
 | System 2 | Anthropic Messages API, eigener schlanker Client (URLSession) | – | – | Kein LLM-Framework nötig. Tool-Use / JSON-Output für Pläne. |
 | System 1 | Jev REST API, eigener Client (URLSession) | – | – | Es gibt nur Python- und TS-SDKs; REST ist trivial. |
-| Projektdatei | **XcodeGen** (`project.yml`) **(prüfen)** | MIT | brew | Damit der Coding Agent nie `.pbxproj` von Hand editiert. |
+| Projektdatei | **XcodeGen** (`project.yml`) **(prüfen)** | MIT | brew | Damit der Coding Agent nie `.pbxproj` von Hand editiert. Atd nutzt dasselbe Muster (SPM-Paket mit aller Logik + dünnes XcodeGen-App-Target, das den Treiber als Tool-Target einbettet) → `apps/macos/project.yml` als Vorlage. |
+
+**Vendoring-Regeln:** Übernommener Code liegt unverändert unter `Vendor/<Name>/` als lokales SPM-Paket. Jede Änderung ist mit `// REFLEX PATCH: <Grund>` markiert. `Vendor/<Name>/UPSTREAM.md` nennt Repo, Commit und Patch-Liste; `THIRD_PARTY_NOTICES.md` enthält die Lizenztexte. Updates nur bewusst per Diff gegen den festgehaltenen Commit.
 
 Bewusst **nicht** verwenden:
-- mac-cua (Python), agent-desktop (Rust, nur via C-FFI), FluidVoice (GPLv3 → kein Code übernehmen).
+- **AXorcist**: entfällt (Revision 1). Der Atd-Treiber bringt seine eigene AX-Schicht mit; zwei AX-Schichten wären doppelter Code. Nur wieder aufnehmen, falls wir AX-Observer fürs Warten nach Aktionen brauchen (§8.6) und sie nicht in ~50 Zeilen selbst schreiben wollen.
+- open-computer-use **als Ganzes** (`OpenComputerUseKit`): liefert Text für LLMs, strukturierte Elemente sind `internal`, zieht Locked-Use, einen C-Target und libwebp mit.
+- Atds **Island**, **Pointer**, Agent-Service (TypeScript), Web-UI.
+- mac-cua (Python), agent-desktop (Rust, nur via C-FFI; bleibt Referenz für §6.5), FluidVoice (GPLv3 → kein Code übernehmen).
 - Tachikoma / andere LLM-Abstraktionen: unnötige Abhängigkeit für zwei HTTP-Clients.
 
 ---
@@ -66,26 +79,34 @@ Bewusst **nicht** verwenden:
 ```
 ┌──────────────── Reflex.app (SwiftUI, LSUIElement, nicht sandboxed) ────────────────┐
 │                                                                                       │
-│  InputUI                         Overlay                                              │
-│   ├ HotkeyService                 ├ StatusPill (oben mittig: Status, Schritt, Stop,   │
-│   ├ CommandPanel (NSPanel)        │   Bestätigung riskanter Aktionen)                 │
-│   └ VoiceService                  └ VirtualCursorView (Bezier-Animation, Klick-Ring;  │
-│                                       transparentes Fenster pro Bildschirm)           │
+│  InputUI                         OverlayUI                                            │
+│   ├ HotkeyService (KeyboardSh.)   ├ StatusPill (eigen: Status, Schritt, Stop,         │
+│   ├ PushToTalk (flagsChanged)     │   Bestätigung riskanter Aktionen)                 │
+│   ├ CommandPanel (NSPanel)        └ VirtualCursor  ◄── Vendor/OCUCursor (1:1)         │
+│   └ VoiceService (SpeechAnalyzer)                                                     │
 │                                                                                       │
-│  Orchestrator (State Machine)  ◄──────────── Kill-Switch (Hotkey) ────────────►       │
-│   ├ System2Client (Claude)   plant, repariert, beantwortet Rückfragen                 │
-│   └ System1Client (Jev)      wählt, prüft, bewertet Risiko, erkennt Abweichungen      │
+│  ReflexCore: Orchestrator (State Machine)  ◄──── Kill-Switch (Hotkey/Stop) ────►      │
+│   └ Minds: System2Client (Claude) · System1Client (Jev)                               │
 │                                                                                       │
-│  Perception                      Actuation                                            │
-│   ├ AXSnapshotService (AXorcist)  ├ ActionExecutor: AXPress / setValue / Menü         │
-│   ├ ScreenCaptureService (SCK)    ├ Fallback: CGEvent (Maus/Tastatur)                 │
-│   └ CandidateBuilder (≤255)       └ Systemaktionen: App öffnen, URL, AppleScript      │
-│                                                                                       │
-│  DecisionLog (JSONL)   Keychain (API-Keys)   Settings                                 │
+│  Perception                           Actuation                                       │
+│   ├ CandidateBuilder (≤255, eigen)     ├ ActionMapper: Plan-Aktion → DriverPrimitive  │
+│   └ ScreenCaptureService (SCK, eigen)  └ SystemActions: App öffnen, URL (NSWorkspace) │
+│              │                                   │                                    │
+│              └────────────► DriverHost ◄─────────┘  (adaptiert aus Atd DriverClient)  │
+│                                 │  stdin/stdout, JSON-Frames                          │
+│  DecisionLog (JSONL)  Keychain  Settings                                              │
+└─────────────────────────────────┼─────────────────────────────────────────────────────┘
+                                  ▼
+┌────── Contents/MacOS/reflex-driver  ◄── Vendor/AtdDriver (1:1) ──────────────────────┐
+│  snapshot (AX → DriverElement[]) · perform (axAction/axSetValue/axInsertText/axFocus/ │
+│  axMenu/axScroll/pointer/scroll/keys/text/drag) · capture (Off-Space) · probe         │
+│  AX-Engine · CGEvent-Rezepte · SkyLight (dlsym, optional) · eine Queue pro PID        │
 └───────────────────────────────────────────────────────────────────────────────────────┘
 ```
 
-Swift-Module (lokale SPM-Targets im Repo): `ReflexCore` (Modelle, Orchestrator), `Perception`, `Actuation`, `Minds` (System1/System2-Clients), `OverlayUI`, `InputUI`, App-Target `Reflex`.
+Zuordnung Plan-Aktion (§6.2) → Treiber: `press` → `axAction(press)` (Fallback `pointer`), `type` → `axInsertText` (Fallback `text`), `set_value` → `axSetValue`, `key` → `keys(chord:)`, `scroll` → `axScroll`/`scroll`, `menu` → `axMenu(path:)`, `open_app`/`open_url` → `NSWorkspace`, `wait` → Orchestrator.
+
+Swift-Module (lokale SPM-Targets im Repo): `ReflexCore` (Modelle, Orchestrator), `Perception`, `Actuation`, `DriverHost`, `Minds` (System1/System2-Clients), `OverlayUI`, `InputUI`, App-Target `Reflex`, Tool-Target `reflex-driver`. Vendor-Pakete: `Vendor/AtdDriver` (Produkte `AIComputerDriverKit`, `AIComputerDriver`), `Vendor/OCUCursor`. Ein eigenes Gerüst-Paket und ein dünnes XcodeGen-App-Target wie bei Atd.
 
 ---
 
@@ -210,7 +231,8 @@ Schwellen als Konfiguration, nicht hart codiert.
 
 ### 6.5 CandidateBuilder (wichtig für Jev-Qualität)
 
-- Nur Elemente der Ziel-App (eigene PID ausschließen!), nur sichtbare, aktivierbare Rollen (AXButton, AXTextField, AXTextArea, AXMenuItem, AXCheckBox, AXRadioButton, AXPopUpButton, AXLink, AXCell, AXRow …).
+- Eingabe ist das `DriverElement[]` aus dem `snapshot` des Treibers (Rolle, Subrolle, Label, Wert, `enabled`, `frame`, `actions`, `settableAttributes`).
+- Nur Elemente der Ziel-App (eigene PID ausschließen!), nur sichtbare, aktivierbare Elemente. Regel nach agent-desktop (`crates/core/src/tree/roles.rs`): interaktiv = Rolle in `INTERACTIVE_ROLES` (AXButton, AXTextField, AXTextArea, AXMenuItem, AXCheckBox, AXRadioButton, AXPopUpButton, AXLink, AXCell, AXRow …) **oder** das Element bietet eine Primäraktion an (`actions` enthält z. B. `Press`).
 - Vorsortierung per Heuristik gegen `target.roleHint` / `textHints` (Titel, Beschreibung, Wert, Hilfe-Text), dann auf ≤255 (praktisch eher ≤60) kürzen.
 - Jedes Kandidaten-Label kurz und eindeutig: `e17` → `"AXButton 'Neue Notiz' · Toolbar · x=812,y=44"`.
 - Kontext in `state`: App, Fenstertitel, fokussiertes Element, Schritt-Intent, Ziel-Beschreibung.
@@ -227,7 +249,7 @@ Erfolgreich abgelaufene Pläne als parametrisierte **Routinen** speichern. Beim 
 **Eingabe-Panel**
 - Globaler Hotkey (Default ⌥Space, konfigurierbar) öffnet ein zentriertes, randloses `NSPanel` (nicht aktivierend, über Vollbild-Apps, `canJoinAllSpaces` + `fullScreenAuxiliary`), ca. 640×56 px, Glas-Optik.
 - Enter startet die Aufgabe, Escape schließt.
-- Push-to-talk: zweiter Hotkey (Default: rechte ⌥ halten **(prüfen, ob mit KeyboardShortcuts machbar, sonst CGEventTap)**). Live-Transkript im Panel, Loslassen = absenden.
+- Push-to-talk: rechte ⌥ halten. Geklärt (Revision 1): Mit KeyboardShortcuts nicht machbar, weil es keine reinen Modifier-Kürzel kennt. Stattdessen globaler `NSEvent`-Monitor auf `.flagsChanged` (Vorlagen: Atd `ModifierTapMonitor`, Spit `HotkeyManager`). Live-Transkript im Panel, Loslassen = absenden.
 
 **Status-Badge (MVP, statt Agent-Bubble)**
 - Vorbild (Referenz-Screenshot vom Nutzer): dunkle, abgerundete Pille oben mittig am Bildschirm, ca. 36–44 px hoch. Links ein farbiger Statuspunkt, daneben eine Zeile Text im Format „Tätigkeit · Ziel“ (z. B. „Opening an app · Calculator“, auf Deutsch „Öffne App · Rechner“, „Klicke · Neue Notiz“, „Prüfe Ergebnis…“, „Plane…“), rechts ein abgesetzter **Stop**-Button (Quadrat-Icon + „Stop“).
@@ -239,7 +261,7 @@ Erfolgreich abgelaufene Pläne als parametrisierte **Routinen** speichern. Beim 
 - **Später (nicht MVP):** animierter Agent-Orb (leuchtende Kugel, z. B. pulsierend beim Denken/Handeln), der neben dem virtuellen Cursor sichtbar ist.
 
 **Virtueller Cursor**
-- Eigener Cursor auf dem Overlay, bewegt sich auf einer Bezier-Kurve zum Ziel (Dauer ~250–450 ms, Ease-in-out), Klick-Ring beim Auslösen. Die echte Maus bleibt unberührt, wenn die Aktion über AX läuft. Bei CGEvent-Fallback wird die echte Maus bewegt; dann den virtuellen Cursor ausblenden.
+- Kommt 1:1 aus open-computer-use (`Vendor/OCUCursor`): Cursor auf eigenem Overlay mit Bewegungsmodell nach Codex Computer Use, Klick-Animation beim Auslösen. Ziel-Koordinate = Mittelpunkt von `DriverElement.frame`. Die echte Maus bleibt unberührt, wenn die Aktion über AX läuft. Bei CGEvent-Fallback wird die echte Maus bewegt; dann den virtuellen Cursor ausblenden.
 
 **Bestätigung**
 - Bei riskanten Schritten im Status-Badge (siehe oben). Ohne Antwort kein Fortschritt.
@@ -255,28 +277,31 @@ Erfolgreich abgelaufene Pläne als parametrisierte **Routinen** speichern. Beim 
 2. **Keine App-Sandbox** (AX-Steuerung anderer Apps ist in der Sandbox nicht möglich). Hardened Runtime ist ok.
 3. **Overlay darf nicht in die Wahrnehmung leaken.** Eigene Fenster per `SCContentFilter` aus Screenshots ausschließen und eigene PID aus AX-Kandidaten filtern. Sonst „sieht“ Jev das eigene Status-Badge.
 4. **Overlay darf keine Klicks schlucken:** Cursor-Overlay mit `ignoresMouseEvents = true`; nur das Status-Badge nimmt Klicks an (klein halten, damit es nichts verdeckt).
-5. **Veraltete Elemente:** AX-Referenzen nach jeder Aktion neu holen; vor der Aktion prüfen, ob das Element noch existiert.
-6. **Timing:** Nach Aktionen auf AX-Notifications (Observer) oder kurzes Polling warten statt fixer Sleeps.
+5. **Veraltete Elemente:** Element-Tokens des Treibers (`<snapshotId>.e<index>`) verfallen mit dem nächsten Snapshot. Nach jeder Aktion neu `snapshot`en; nie ein Token aus einem älteren Snapshot an `perform` geben.
+6. **Timing:** Nach Aktionen kurzes Polling per `snapshot` (Treiber hat keine AX-Observer) statt fixer Sleeps. Erst wenn das zu langsam ist: eigener AX-Observer (~50 Z.).
 7. **Electron/Chromium:** AX-Baum oft leer, bis `AXManualAccessibility`/`AXEnhancedUserInterface` gesetzt ist **(prüfen)**. Für v1 native Apps priorisieren.
 8. **Retina/Koordinaten:** Screenshot-Pixel ≠ Punkte; Skalierung (Retina + Jev-Downscaling) sauber zurückrechnen; Multi-Monitor-Koordinaten beachten.
 9. **Secrets** (Anthropic- und TypeSafe-Key) nur im Keychain, nie in Logs.
 10. **Datenschutz:** Screenshots und AX-Texte gehen an externe APIs. In den Einstellungen anzeigen; Sperrliste für Apps (z. B. Passwortmanager, Banking) → dort nie Screenshots/AX senden.
+11. **Treiber-Prozess:** Stürzt `reflex-driver` ab, schlägt ein laufendes `perform` mit `exited` fehl und hat die Aktion **vielleicht schon ausgeführt**. Dann nicht blind wiederholen, sondern neu snapshotten und System 1 die Nachbedingung prüfen lassen. Fähigkeiten (z. B. SkyLight verfügbar) beim Start per `probe` loggen.
+12. **Pflichtlektüre vor M2:** in `references/open-codex-computer-use/docs/`: `click-outcomes.md`, `set-value-verification.md`, `macos-snapshot-geometry.md`, `tree-budget.md`, `password-fields.md`.
 
 ---
 
 ## 9. Meilensteine mit Abnahmekriterien
 
 **M0 – Gerüst**
-- XcodeGen-Projekt, Module laut §4, signiert, startet als Agent-App ohne Dock-Icon.
+- XcodeGen-Projekt, Module laut §4, Vendor-Pakete eingebunden, `reflex-driver` als eingebettetes Tool-Target, signiert, startet als Agent-App ohne Dock-Icon.
 - Onboarding-Fenster prüft/öffnet Bedienungshilfen + Bildschirmaufnahme (+ Mikrofon).
 - ✔ App startet, Berechtigungen bleiben nach Rebuild erhalten.
 
 **M1 – Eingabe + Overlay (ohne KI)**
-- Hotkey öffnet Panel; Push-to-talk mit SpeechAnalyzer; Status-Badge oben mittig mit Stop-Button; virtueller Cursor mit Demo-Animation; Kill-Switch.
+- Hotkey öffnet Panel; Push-to-talk mit SpeechAnalyzer; Status-Badge oben mittig mit Stop-Button; virtueller Cursor (`Vendor/OCUCursor`) mit Demo-Animation; Kill-Switch.
 - ✔ Text/Sprache landet als String im Orchestrator; Cursor fliegt zu einer Test-Koordinate.
 
 **M2 – Wahrnehmung + Ausführung (ohne KI)**
-- AXSnapshot der aktiven App → Kandidatenliste (JSON, Debug-Ansicht); Aktionen press/type/set_value/key/open_app; Screenshot mit Ausschluss eigener Fenster, skaliert ≤1568 px.
+- Zuerst `Vendor/AtdDriver` allein bauen und mit einem Mini-CLI (`snapshot`/`perform`) gegen Finder, Notizen, TextEdit testen. Danach `DriverHost` in der App.
+- Snapshot der aktiven App → Kandidatenliste (JSON, Debug-Ansicht); Aktionen press/type/set_value/key/menu/open_app über den Treiber; Screenshot mit Ausschluss eigener Fenster, skaliert ≤1568 px.
 - ✔ Debug-Befehl „drücke Element mit Titel X in App Y“ funktioniert in Finder, Notizen, TextEdit.
 
 **M3 – System 1 (Jev)**
@@ -322,7 +347,8 @@ Für jede Aufgabe loggen: Erfolg, Gesamtdauer, Anzahl Jev-Calls, Anzahl Claude-C
 - Zielplattform: macOS 26+, Apple Silicon, Swift 6.2, Strict Concurrency.
 - GUI, Berechtigungen und Overlays kann der Agent nicht selbst „sehen“. Nach jedem Meilenstein: kurze Testanleitung für den Menschen schreiben (was klicken, was soll passieren).
 - Logs über `os.Logger` mit Subsystem `at.reflex` (o. ä.), Kategorien pro Modul.
-- Kleine Commits pro Meilenstein; `THIRD_PARTY_NOTICES.md` für übernommenen MIT-Code (open-computer-use, Peekaboo).
+- Kleine Commits pro Meilenstein; `THIRD_PARTY_NOTICES.md` für übernommenen MIT-Code (Atd, open-computer-use, ggf. Vorlagen aus Peekaboo/Spit). Vendoring-Regeln aus §3 einhalten.
+- Referenz-Code liegt lokal in `references/` (nicht getrackt), holen mit `scripts/fetch-references.sh`.
 - Keine neuen Abhängigkeiten über §3 hinaus ohne Begründung im PR/Commit.
 
 ---
@@ -330,7 +356,10 @@ Für jede Aufgabe loggen: Erfolg, Gesamtdauer, Anzahl Jev-Calls, Anzahl Claude-C
 ## 13. Quellen
 
 - Jev: https://typesafe.ai · https://docs.typesafe.ai/introduction · https://docs.typesafe.ai/quickstart · https://docs.typesafe.ai/images
-- AXorcist: https://github.com/openclaw/AXorcist
+- Atd (Treiber, Vorlagen): https://github.com/JUNERDD/Atd · `apps/macos/Sources/AIComputerDriver{,Kit}`
+- agent-desktop (Referenz CandidateBuilder): https://github.com/vercel-labs/agent-desktop
+- Wiederverwendungs-Analyse: [`REUSE-ANALYSIS.md`](REUSE-ANALYSIS.md)
+- AXorcist (verworfen, Revision 1): https://github.com/openclaw/AXorcist
 - KeyboardShortcuts: https://github.com/sindresorhus/KeyboardShortcuts
 - open-computer-use: https://github.com/iFurySt/open-codex-computer-use (Fork: https://github.com/Aradotso/OpenAra)
 - Peekaboo (Referenz): https://github.com/openclaw/Peekaboo · Visualizer: `docs/visualizer.md`

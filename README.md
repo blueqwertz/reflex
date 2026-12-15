@@ -64,14 +64,18 @@ Wie beim Menschen: Eine Überweisung überlegt man sich einmal bewusst, das Klic
 | Modul | Aufgabe |
 |---|---|
 | `InputUI` | Hotkey, Command-Panel (`NSPanel`), Spracheingabe |
-| `OverlayUI` | Status-Pille, virtueller Cursor |
+| `OverlayUI` | Status-Pille, virtueller Cursor (1:1 aus open-computer-use) |
 | `ReflexCore` | Modelle, Orchestrator (State Machine), Eskalationsregeln |
 | `Minds` | `System2Client` (Claude), `System1Client` (Jev) |
-| `Perception` | AX-Snapshot (AXorcist), ScreenCaptureKit, CandidateBuilder (≤ 255 Kandidaten) |
-| `Actuation` | AX-Aktionen, CGEvent-Fallback, App öffnen / URL / AppleScript |
+| `Perception` | CandidateBuilder (≤ 255 Kandidaten), ScreenCaptureKit |
+| `Actuation` | Plan-Aktion → Treiber-Primitive, App öffnen / URL |
+| `DriverHost` | Verbindung zu `reflex-driver`: AX-Snapshot, AX-Aktionen, CGEvent-Fallback (Treiber 1:1 aus Atd) |
 
-**Bausteine:** [AXorcist](https://github.com/openclaw/AXorcist) · [KeyboardShortcuts](https://github.com/sindresorhus/KeyboardShortcuts) · SpeechAnalyzer · ScreenCaptureKit · XcodeGen
-**Referenz-Code (lesen, nicht importieren):** [Peekaboo](https://github.com/openclaw/Peekaboo) · [open-computer-use](https://github.com/iFurySt/open-codex-computer-use) · [Atd](https://github.com/JUNERDD/Atd) · [agent-desktop](https://github.com/vercel-labs/agent-desktop)
+**Übernommen (1:1, vendored):** Computer-use-Treiber aus [Atd](https://github.com/JUNERDD/Atd) · virtueller Cursor aus [open-computer-use](https://github.com/iFurySt/open-codex-computer-use)
+**Pakete:** [KeyboardShortcuts](https://github.com/sindresorhus/KeyboardShortcuts) · SpeechAnalyzer · ScreenCaptureKit · XcodeGen
+**Referenz-Code (nur lesen):** [Peekaboo](https://github.com/openclaw/Peekaboo) · [agent-desktop](https://github.com/vercel-labs/agent-desktop) · [Spit](https://github.com/Draxo-io/spit)
+
+Selbst gebaut wird nur das Verbindungsstück: Orchestrator, CandidateBuilder, Jev- und Claude-Client, Status-Pille, Eingabe-Panel.
 
 Alle Quellen mit Lizenz und Zweck: [`docs/SOURCES.md`](docs/SOURCES.md). Lokal holen mit `scripts/fetch-references.sh`.
 
