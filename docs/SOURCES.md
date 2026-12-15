@@ -1,5 +1,7 @@
 # Quellen & Referenz-Projekte
 
+> Was davon konkret übernommen wird: [`REUSE-ANALYSIS.md`](REUSE-ANALYSIS.md).
+
 Diese Projekte werden **gelesen, nicht importiert**, außer wo ausdrücklich als SPM-Paket vermerkt.
 Lokal holen: `scripts/fetch-references.sh` (shallow clones nach `references/`, nicht eingecheckt).
 Wer Code übernimmt, trägt ihn mit Lizenz in `THIRD_PARTY_NOTICES.md` ein.
