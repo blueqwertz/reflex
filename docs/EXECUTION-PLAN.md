@@ -27,7 +27,7 @@
   Ergebnis (macOS 27.2, Xcode 27.3): alle sechs Fähigkeiten ✓ (accessibility, windowEvents, keyScope, occlusionKeepAlive, offSpaceCapture, windowServerQueries). Finder: Snapshot 70 ms, Menü „Go>Applications“ per axMenu. Notizen: „New Note“ (Toolbar-Index ~830, daher `--max 2000`) per axAction, Text landet im AXTextArea. TextEdit: Text per axText, „File>Save“ per axMenu, Datei geprüft. Zwei Patches: WindowLocator überspringt unbenannte Hilfsfenster; driverctl tippt nur in fokussierte Textrollen.
   - **Abnahme:** Die drei Apps liefern Elemente mit Rolle, Label und Frame; press, Text und Menü wirken sichtbar.
   - Hinweis: Das Terminal braucht dafür selbst die Berechtigung „Bedienungshilfen“.
-- [ ] **1.4 `[vps]` Patches nachziehen**, falls 1.3 Fehler zeigt (jeweils `// REFLEX PATCH`).
+- [x] (75900e9, 98f33e7, 2f43351) **1.4 `[vps]` Patches nachziehen**, falls 1.3 Fehler zeigt (jeweils `// REFLEX PATCH`).
 
 ## Phase 2: Gerüst, Cursor, Eingabe (M0 + M1)
 
@@ -81,21 +81,22 @@ Befund (DecisionLog 15.12.2026, 13 Pläne mit `claude-sonnet-5-5`, effort `mediu
 Wo die Zeit hingeht: (a) Modellwahl und Denkaufwand (Sonnet mit adaptivem Denken schreibt Denk-Tokens vor dem Tool-Call), (b) Eingabe (Screenshot ~1.500 Tokens + Systemprompt + Tool-Schema, nichts davon gecacht), (c) Ausgabe (der Plan als JSON, ~300–800 Tokens), (d) Arbeit vor dem Call (AX-Snapshot, Screenshot, TLS-Aufbau), die erst nach dem Absenden beginnt.
 
 Hebel, in dieser Reihenfolge:
-- **Schnelles Planungsmodell.** Eigene Rolle `planner` (Standard `claude-haiku-5-5`, effort `low`). Haiku 5.5 kostet ein Zwanzigstel von Sonnet, hat kürzere Zeit bis zum ersten Token und höhere Ausgaberate. Sonnet bleibt `reasoning` für Reparaturen und als Rückfall, wenn der schnelle Plan ungültig ist oder der Call scheitert; Opus bleibt für schwierige Reparaturen. Haiku 5.5 hat keinen serverseitigen Fallback, also ohne `fallbacks`/Beta.
+- **Schnelles Planungsmodell.** Eigene Rolle `planner`. Erster Ansatz Haiku 5.5 brachte nichts (schreibt mehr Tokens, ~200 Tokens/s wie Sonnet); gewählt wurde ein Modell auf schneller Inferenz-Hardware über OpenRouter (DeepSeek V4.1 Flash, ~400–500 Tokens/s). Sonnet bleibt `reasoning` für Reparaturen und als Rückfall, wenn der schnelle Plan ungültig ist oder der Call scheitert; Opus bleibt für schwierige Reparaturen. 
 - **Prompt-Caching.** Tools + Systemprompt sind fest (≥ 512 Tokens, Mindestgröße der aktuellen Modelle), daher `cache_control` auf dem Systemblock; Zeit und Zustand stehen erst in der Nutzernachricht. Nutzung (Eingabe, Cache-Lesen, Ausgabe) ins Log.
 - **Weniger Eingabe.** Screenshot beim ersten Plan abschaltbar (`planScreenshot`), Reparaturen behalten ihn; Elementliste begrenzt.
 - **Vorarbeit beim Öffnen des Panels.** Sobald ⌥Space oder rechte ⌥ das Panel öffnet: TLS-Verbindung zur API vorwärmen und den Kontext (Vorderste App, AX-Umriss, Screenshot) vorab erfassen; der Plan-Call nimmt ihn, wenn er < 10 s alt ist und dieselbe App vorne ist.
 - **Plan-Cache.** Erfolgreich ausgeführte Pläne ohne `irreversible`-Schritt werden unter (normalisierte Anfrage, vorderste App) gespeichert; derselbe Befehl läuft dann ohne Modell-Call. Jev prüft jeden Schritt wie sonst; scheitert ein Plan aus dem Cache, fliegt er raus und es wird neu geplant.
 - Später, falls nötig: Plan streamen und den ersten Schritt (meist `open_app`) starten, bevor der Rest da ist; Fast Mode (nur Opus, teuer) nicht.
 
-- [ ] **7.1 `[mac]` Plan-Bench.** `reflex-smoke planbench`: feste Anfragen mit Kontexten (Benchmark §10 + echte Befehle aus dem Log), Varianten abwechselnd, je Variante Median/p90 der Zeit, Tokens (inkl. Cache-Lesen), gültige Pläne, Pläne nebeneinander zum Vergleich. Baseline: Sonnet `medium` wie heute.
-- [ ] **7.2 `[vps]` Claude-Adapter:** Parameter `thinking` (adaptive/disabled), `cache_control` auf dem Systemblock, Nutzung pro Call ins Log.
-- [ ] **7.3 `[vps]` Rolle `planner`** in Einstellungen (Standard Haiku 5.5, effort `low`), Orchestrator plant mit `planner` und fällt auf `reasoning` zurück; Einstellungsfenster; Tests.
-- [ ] **7.4 `[vps]` `planScreenshot`** und Elementgrenze für den ersten Plan, Standard nach Messung aus 7.1.
-- [ ] **7.5 `[vps]` Vorarbeit beim Panel-Öffnen:** API-Verbindung vorwärmen, Kontext vorab erfassen und wiederverwenden.
-- [ ] **7.6 `[vps]` Plan-Cache** mit Tests (Treffer, Fehlschlag löscht, kein Cache bei `irreversible`).
-- [ ] **7.7 `[mac]` Messung nachher.** Plan-Bench alt gegen neu im selben Lauf, Ergebnis in `docs/BENCHMARKS.md`.
+- [x] (7b763c4) **7.1 `[mac]` Plan-Bench.** `reflex-smoke planbench`: feste Anfragen mit Kontexten (Benchmark §10 + echte Befehle aus dem Log), Varianten abwechselnd, je Variante Median/p90 der Zeit, Tokens (inkl. Cache-Lesen), gültige Pläne, Pläne nebeneinander zum Vergleich. Baseline: Sonnet `medium` wie heute.
+- [x] (c0f0661) **7.2 `[vps]` Claude-Adapter:** Parameter `thinking` (adaptive/disabled), `cache_control` auf dem Systemblock, Nutzung pro Call ins Log.
+- [x] (ffd71d9) **7.3 `[vps]` Rolle `planner`** in Einstellungen, Orchestrator plant mit `planner` und fällt auf `reasoning` zurück; Einstellungsfenster; Tests. Geändert nach Messung: Standard ist nicht Haiku (nicht schneller als Sonnet), sondern DeepSeek V4.1 Flash (1214) über OpenRouter mit neuem Adapter für OpenAI-kompatible Endpunkte (OpenRouter, Cerebras, Groq). Riskante Anfragen (Senden, Löschen, Zahlen …) und Pläne mit `irreversible`-Schritt plant Sonnet.
+- [x] (ffd71d9) **7.4 `[vps]` `planScreenshot`** und Elementgrenze für den ersten Plan, Standard nach Messung aus 7.1: aus.
+- [x] (ffd71d9) **7.5 `[vps]` Vorarbeit beim Panel-Öffnen:** API-Verbindung vorwärmen, Kontext vorab erfassen und wiederverwenden.
+- [x] (ffd71d9) **7.6 `[vps]` Plan-Cache** mit Tests (Treffer, Fehlschlag löscht, kein Cache bei `irreversible`).
+- [x] **7.7 `[mac]` Messung nachher.** Plan-Bench alt gegen neu im selben Lauf, Ergebnis in `docs/BENCHMARKS.md`.
   - **Abnahme:** Median Planen < 1,5 s, kein Rückgang bei gültigen Plänen auf dem Bench.
+  - Ergebnis: Median 3,70 s → 1,08 s, p90 5,50 s → 2,46 s, 18/18 gültig, Checks 18/18 (Details `docs/BENCHMARKS.md`). Offen: Wirkung von Vorabruf und Plan-Cache in der App, OpenRouter-Schlüssel im Onboarding eintragen.
 
 ## Arbeitsweise
 
