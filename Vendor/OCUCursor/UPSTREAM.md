@@ -1,0 +1,60 @@
+# Vendor/OCUCursor
+
+Virtual cursor overlay (glide, click pulse, idle wobble) taken from **open-computer-use**.
+
+| | |
+|---|---|
+| Repository | https://github.com/iFurySt/open-codex-computer-use |
+| Commit | `9cd68cd` |
+| License | MIT (Copyright (c) 2026 Leo), copy in `LICENSE`, text also in `/THIRD_PARTY_NOTICES.md` |
+| Vendored on | 2026-12-15 |
+
+## Files
+
+All upstream paths are under `packages/OpenComputerUseKit/Sources/OpenComputerUseKit/`.
+
+| Here | Upstream |
+|---|---|
+| `SoftwareCursorOverlay.swift` | `SoftwareCursorOverlay.swift` (3 patches, below) |
+| `CursorMotionModel.swift` | `CursorMotionModel.swift` (unchanged) |
+| `SoftwareCursorGlyphRenderer.swift` | `SoftwareCursorGlyphRenderer.swift` (unchanged) |
+| `CursorWindowAnchor.swift` | `CursorWindowAnchor.swift` (unchanged) |
+| `MouseButtonKind.swift` | `InputSimulation.swift` lines 1–4 and 6–43 (enum `MouseButtonKind`, verbatim) |
+| `VisualCursorTarget.swift` | `ComputerUseService.swift` lines 6–14, 105–148, 185–231 (verbatim) |
+| `ReflexCursorAPI.swift` | new: `VisualCursorConfiguration`, public façade `VirtualCursor` |
+| `Package.swift` | written for Reflex; platform and Swift 6 mode as upstream |
+
+## Reflex patches
+
+Every change carries `// REFLEX PATCH: <reason>` in the source.
+
+1. `SoftwareCursorOverlay.swift`, `VisualCursorSupport.isEnabled`: reads
+   `VisualCursorConfiguration.current.enabled` instead of `OPEN_COMPUTER_USE_VISUAL_CURSOR`.
+2. `SoftwareCursorOverlay.swift`, `SoftwareCursorOverlay.burstTempoFloor`: computed from
+   `VisualCursorConfiguration.current` instead of `OPEN_COMPUTER_USE_CURSOR_BURST_FLOOR`
+   (`static let` became `static var`, so a change applies to the next action).
+3. `SoftwareCursorOverlay.swift`, `writeObservationSnapshot`: reads
+   `VisualCursorConfiguration.current.observationFile` instead of
+   `OPEN_COMPUTER_USE_VISUAL_CURSOR_OBSERVATION_FILE`.
+4. `MouseButtonKind.swift`, `VisualCursorTarget.swift`: extracts, marked in their headers.
+5. `ReflexCursorAPI.swift`: new file.
+
+The now unused upstream helpers `visualCursorEnabled(environment:)`,
+`visualCursorBurstFloor(environment:)` and `visualCursorObservationFileURL(environment:)`
+stay in place so the diff against upstream stays small.
+
+## Not vendored
+
+- The reference cursor bitmap `official-software-cursor-window-252.png`
+  (`docs/references/codex-computer-use-reverse-engineering/...`). Upstream extracted it from
+  another product; its license is unclear. `loadReferenceCursorWindowImage()` returns `nil`
+  without it and `SoftwareCursorGlyphRenderer` draws the vector glyph instead. The
+  `#filePath` fallback in that function points at a path that does not exist in Reflex,
+  which is harmless.
+- Everything else of OpenComputerUseKit (input simulation, AX snapshot, MCP server).
+
+## Updating
+
+Copy the four files again from a newer commit, re-apply patches 1–3 (search for the
+environment variable names), re-extract the two helper files from the line ranges above,
+and update the commit here.
