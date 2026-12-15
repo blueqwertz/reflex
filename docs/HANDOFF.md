@@ -126,6 +126,18 @@ Swift-Module (lokale SPM-Targets im Repo): `ReflexCore` (Modelle, Orchestrator),
 - Preis: 0,042 $ pro Mio. Input-Tokens, Output gratis; Bilder zählen als Input-Tokens.
 - Unbekannt **(prüfen)**: max. Größe von `state`, Latenz mit Bildern, Rate-Limits, Early-Access-Bedingungen. Genaues Format von `assets` und der Bild-Referenz in `state` aus https://docs.typesafe.ai/images übernehmen.
 
+**Abgleich mit `https://api.typesafe.ai/openapi.json` und docs.typesafe.ai (15.12.2026, Build-Agent auf dem VPS).** Abweichungen und Präzisierungen zu den Punkten oben; der Adapter `Sources/Minds/Jev/` folgt diesen:
+- **255-Grenze bestätigt**: `choice.criteria` hat `maxProperties: 255`, `score.criteria` 1–10 Stufen (`maxItems: 10`).
+- **`noul` hat keine `confidence`**: Antwort ist nur `{type, noul}`. Optional `criteria: {true, false}` (Beschreibung von Ja/Nein).
+- **`box` hat keine `criteria`**, nur `instructions`. Das Bild wird über seine Referenz im Text gefunden: Referenzen werden als Klartext in `state`, `instructions` oder `criteria` gesucht, und **jedes** Asset muss irgendwo referenziert sein (nicht nur im `state`). Der Adapter hängt die Referenz an die Box-Anweisung bzw. an den `state`, falls sie fehlt.
+- **Box-Koordinaten sind normiert** (0–1, Anteil von Bildhöhe/-breite, Ursprung oben links), keine Pixel. `confidence` der Box kann `null` sein.
+- **Header `TypeSafe-Danger-Zone-Images: true`** ist bei Bildern **und** bei `box`-Fragen Pflicht.
+- **Multipart**: erster Teil heißt `request` (application/json), Bildteile werden im Asset per `part: "<name>"` statt `data_base64` angegeben. EXIF-Orientierung wird nicht angewandt.
+- **`score`-Antwort**: `probabilities` mit Schlüsseln `"0"`, `"1"`, …; `score` ist der Erwartungswert (kann zwischen Stufen liegen).
+- **Modelle**: `jev-1.14.0` (mit `box`) und `jev-1.13.0`; `jev-latest` → `jev-1.14.0`; Liste über `GET /v1/models`. Kontext 64k Tokens; längerer Kontext mit Header `TypeSafe-Danger-Zone-Long-Context: true`.
+- **Fehlercodes**: 400, 401, 413, 415, 422 (`detail` als Liste mit `loc`/`msg`), 429, 529 (überlastet, wiederholen). Der Adapter wiederholt 429/529/5xx und Netzfehler einmal (`parameters.retries`).
+- Weiter offen **(prüfen)**: Latenz mit Bildern, konkrete Rate-Limits.
+
 Beispiel (aus der Quickstart-Doku, gekürzt):
 ```json
 {

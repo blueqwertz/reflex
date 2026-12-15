@@ -1,0 +1,25 @@
+{
+  "model": "jev-1.14.0",
+  "answers": {
+    "grounding": {
+      "type": "choice",
+      "choice": "e2",
+      "confidence": 0.93,
+      "probabilities": {"e2": 0.95, "e6": 0.03, "none": 0.02}
+    },
+    "precondition": {"type": "noul", "noul": 0.97},
+    "risk": {
+      "type": "score",
+      "score": 0.4,
+      "confidence": 0.81,
+      "legend": {"0": "harmless", "1": "reversible", "2": "irreversible"},
+      "probabilities": {"0": 0.62, "1": 0.36, "2": 0.02}
+    },
+    "box": {
+      "type": "box",
+      "box": {"top": 0.2, "bottom": 0.26, "left": 0.61, "right": 0.68},
+      "confidence": null
+    }
+  },
+  "usage": {"input_tokens": 812, "output_tokens": 9}
+}
