@@ -82,11 +82,11 @@ public enum RequestRouter {
       ])
   }
 
-  /// `.answer` only when System 1 is fairly sure; anything unclear goes to the planner, which can
-  /// still answer with a show step.
+  /// `.answer` only when System 1 is very sure (0.9); anything unclear goes to the planner, which
+  /// can still answer with a show step.
   public static func route(
     _ request: String, frontmostApp: String?, history: [ChatTurn] = [], decision: any DecisionModel,
-    threshold: Double = 0.7
+    threshold: Double = 0.9
   ) async -> Route {
     if looksLikeCommand(request) { return .task }
     guard

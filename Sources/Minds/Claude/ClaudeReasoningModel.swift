@@ -297,6 +297,13 @@ extension ClaudeReasoningModel: TranscriptCleaning {
 }
 
 extension ClaudeReasoningModel {
+  public func nextTerminalMove(_ request: TerminalRequest) async throws -> TerminalMove {
+    try await callTool(
+      ClaudePlanSchema.terminalToolDefinition, name: ClaudePlanSchema.terminalTool,
+      content: Self.userContent(ClaudePlanSchema.terminalPrompt(request), screenshot: nil),
+      system: ClaudePlanSchema.terminalSystem, accept: ClaudePlanSchema.terminalMove)
+  }
+
   public func generate(_ request: GenerationRequest) async throws -> String {
     try await callTool(
       ClaudePlanSchema.generateToolDefinition, name: ClaudePlanSchema.generateTool,

@@ -17,10 +17,10 @@ public actor LiveActuator: Actuator {
 
   public func execute(_ command: ActionCommand) async throws -> ActionReport {
     switch command.action.kind {
-    case .openApp: return try await openApp(command.action)
-    case .openURL: return try await openURL(command.action)
+    case .openApp: return try await openApp(command.action, activate: command.activate)
+    case .openURL: return try await openURL(command.action, activate: command.activate)
     case .wait: return ActionReport(route: "none", dispatched: false)
-    case .generate, .show: throw ActuationError.unsupported("\(command.action.kind.rawValue) runs in the orchestrator")
+    case .generate, .show, .terminal: throw ActuationError.unsupported("\(command.action.kind.rawValue) runs in the orchestrator")
     default: return try await perform(command)
     }
   }
@@ -57,6 +57,7 @@ public actor LiveActuator: Actuator {
     var route = "none"
     var dispatched = false
     for (i, primitive) in primitives.enumerated() {
+      if Self.needsKeyScope(primitive) { try await Self.waitForUserPause() }
       do {
         let receipt = try await driver.perform(target, primitive)
         route = receipt.route.rawValue
@@ -66,6 +67,25 @@ public actor LiveActuator: Actuator {
       }
     }
     return ActionReport(route: route, dispatched: dispatched, app: app)
+  }
+
+  /// Clicks, keys and text briefly make the target window key (window-routed, the app stays in
+  /// the background). Keystrokes the user types in that moment could land there, so these wait
+  /// until the user has paused typing for a moment (at most 3 s).
+  static func needsKeyScope(_ primitive: DriverPrimitive) -> Bool {
+    switch primitive {
+    case .pointer, .keys, .text, .drag: true
+    default: false
+    }
+  }
+
+  static func waitForUserPause(quiet: Double = 0.6, limit: Duration = .seconds(3)) async throws {
+    let start = ContinuousClock.now
+    while ContinuousClock.now - start < limit {
+      let sinceKey = CGEventSource.secondsSinceLastEventType(.hidSystemState, eventType: .keyDown)
+      guard sinceKey < quiet else { return }
+      try await Task.sleep(for: .milliseconds(100))
+    }
   }
 
   /// Driver failures → `ActuationError`. A broken stream or timeout may have dispatched (§8.11).
@@ -97,47 +117,51 @@ public actor LiveActuator: Actuator {
 
   // AppKit objects (NSWorkspace, NSRunningApplication) stay on the main actor; only the
   // Sendable AppRef crosses back.
-  private func openApp(_ action: Action) async throws -> ActionReport {
-    let app = try await Self.launch(bundleId: action.bundleId, name: action.appName)
+  private func openApp(_ action: Action, activate: Bool) async throws -> ActionReport {
+    let app = try await Self.launch(bundleId: action.bundleId, name: action.appName, activate: activate)
     log.info("opened \(app.displayName)")
     return ActionReport(route: "workspace", dispatched: true, app: app)
   }
 
-  private func openURL(_ action: Action) async throws -> ActionReport {
+  private func openURL(_ action: Action, activate: Bool) async throws -> ActionReport {
     guard let raw = action.url, let url = URL(string: raw), url.scheme != nil else {
       throw ActuationError.unsupported("invalid url")
     }
-    let app = try await Self.open(url)
+    let app = try await Self.open(url, activate: activate)
     return ActionReport(route: "workspace", dispatched: true, app: app)
   }
 
   @MainActor
-  static func launch(bundleId: String?, name: String?) async throws -> AppRef {
+  static func launch(bundleId: String?, name: String?, activate: Bool = true) async throws -> AppRef {
     var url: URL?
     if let bundleId { url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleId) }
     if url == nil, let name { url = applicationURL(named: name) }
     guard let url else { throw ActuationError.launchFailed("app not found: \(bundleId ?? name ?? "?")") }
     let configuration = NSWorkspace.OpenConfiguration()
-    configuration.activates = true
+    // In the background the app starts (or stays) behind the user's app; Reflex works in its
+    // window through AX and window-routed events, which need no focus.
+    configuration.activates = activate
     let running: NSRunningApplication
     do {
       running = try await NSWorkspace.shared.openApplication(at: url, configuration: configuration)
     } catch {
       throw ActuationError.launchFailed(error.localizedDescription)
     }
-    // Wait (≤ 5 s) until it is frontmost with a window, so the next step can see it.
+    // A hidden app has no window to work in: show it without activating it.
+    if running.isHidden { running.unhide() }
+    // Wait (≤ 5 s) until it has a window (and is frontmost when asked), so the next step can see it.
     let pid = Int(running.processIdentifier)
     for _ in 0..<50 {
-      if running.isActive, running.isFinishedLaunching, WindowLocator.mainWindow(pid: pid) != nil { break }
+      if running.isActive || !activate, running.isFinishedLaunching, WindowLocator.mainWindow(pid: pid) != nil { break }
       try await Task.sleep(for: .milliseconds(100))
     }
     return AppRef(pid: pid, bundleId: running.bundleIdentifier, name: running.localizedName)
   }
 
   @MainActor
-  static func open(_ url: URL) async throws -> AppRef {
+  static func open(_ url: URL, activate: Bool = true) async throws -> AppRef {
     let configuration = NSWorkspace.OpenConfiguration()
-    configuration.activates = true
+    configuration.activates = activate
     do {
       let app = try await NSWorkspace.shared.open(url, configuration: configuration)
       return AppRef(pid: Int(app.processIdentifier), bundleId: app.bundleIdentifier, name: app.localizedName)

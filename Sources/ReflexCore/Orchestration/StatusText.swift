@@ -27,6 +27,12 @@ public struct StatusText: Sendable {
   public var failed: String { t("Fehler", "Error") }
   public var question: String { t("Rückfrage", "Question") }
   public var aborted: String { t("Aufgabe abgebrochen", "Task aborted") }
+  public var terminalTooLong: String { t("Zu viele Befehle", "Too many commands") }
+  public var terminalUnavailable: String { t("Terminal nicht verfügbar", "Terminal not available") }
+  public func commandPrompt(_ purpose: String, _ command: String, _ reason: String) -> String {
+    t("\(purpose) – \(reason). Ausführen?\n$ \(command)", "\(purpose) – \(reason). Run it?\n$ \(command)")
+  }
+  public func refusedCommand(_ reason: String) -> String { t("Nicht ausgeführt: \(reason)", "Not run: \(reason)") }
   public var noApp: String { t("Keine aktive App gefunden", "No active app found") }
 
   public func blocked(_ app: AppRef) -> String {
@@ -46,6 +52,7 @@ public struct StatusText: Sendable {
     case .wait: waiting
     case .generate: t("Schreibe Text", "Writing text")
     case .show: t("Zeige Antwort", "Showing answer")
+    case .terminal: t("Arbeite im Terminal", "Working in the terminal")
     }
   }
 

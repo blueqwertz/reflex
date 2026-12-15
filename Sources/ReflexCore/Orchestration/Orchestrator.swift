@@ -27,6 +27,8 @@ public struct TaskResult: Sendable, Equatable {
   public var outcome: TaskOutcome
   public var stats: TaskStats
   public var plan: Plan?
+  /// The last text shown to the user (a show step, a terminal summary), for later requests.
+  public var answer: String? = nil
 }
 
 /// The executor of HANDOFF §6.3. It knows only the three model protocols (§11 rule 1) and the
@@ -56,15 +58,22 @@ public actor Orchestrator {
     /// Notes from earlier tasks: read into planning and repair prompts, written when a repair
     /// taught something or the user asked to remember a fact. Nil: no memory.
     public var memory: AgentMemory?
+    /// Runs the commands of `terminal` steps. Nil: such steps fail.
+    public var shell: (any ShellRunning)?
+    /// The folder terminal commands start in (the one open in Finder); nil: the home folder.
+    public var terminalDirectory: (@Sendable () async -> String?)?
 
     public init(
       perceiver: any Perceiver, candidates: any CandidateBuilding, actuator: any Actuator,
       decision: any DecisionModel, reasoning: (any ReasoningModel)? = nil,
       difficultReasoning: (any ReasoningModel)? = nil, presenter: any AgentPresenter,
       log: DecisionLog? = nil, ownPid: Int? = nil, planner: (any ReasoningModel)? = nil,
-      planCache: PlanCache? = nil, memory: AgentMemory? = nil
+      planCache: PlanCache? = nil, memory: AgentMemory? = nil, shell: (any ShellRunning)? = nil,
+      terminalDirectory: (@Sendable () async -> String?)? = nil
     ) {
       self.memory = memory
+      self.shell = shell
+      self.terminalDirectory = terminalDirectory
       self.planner = planner
       self.planCache = planCache
       self.perceiver = perceiver
@@ -98,6 +107,14 @@ public actor Orchestrator {
   private var lessons: [String] = []
   /// Texts written by `generate` steps, by name; later steps use them as `{{name}}`.
   private var generated: [String: String] = [:]
+  /// Earlier requests of the conversation this one builds on (see `ContextCarry`).
+  private var earlier: [String] = []
+  /// The last text shown in the pill during this task.
+  private var shownAnswer: String?
+  /// The step that runs is the plan's last (open_app then comes forward, see workInBackground).
+  private var isLastStep = false
+  /// Commands a terminal step may run before it gives up.
+  static let terminalTurns = 12
   /// Context captured when the panel opened (Phase 7), used if still fresh and the same app is
   /// in front.
   private var prefetched: (context: ReasoningContext, at: ContinuousClock.Instant, pid: Int?)?
@@ -119,8 +136,9 @@ public actor Orchestrator {
   // MARK: - Entry points
 
   /// Plans (cached plan, fast planner, or System 2), then executes.
-  public func run(request: String) async -> TaskResult {
+  public func run(request: String, earlier: [String] = []) async -> TaskResult {
     begin(request)
+    self.earlier = earlier
     let started = ContinuousClock.now
     do {
       await deps.presenter.update(AgentStatus(phase: .planning, activity: text.planning, mind: .system2))
@@ -182,6 +200,7 @@ public actor Orchestrator {
       context.now = Date()
       // The prefetch ran before the request was known; pick the notes for it now.
       context.memories = await memoryNotes(app: context.frontmostApp)
+      context.earlier = earlier
       logger.info("planning context from prefetch")
       return context
     }
@@ -238,6 +257,8 @@ public actor Orchestrator {
     lastDecisionSummary = []
     noteRequests = []
     lessons = []
+    earlier = []
+    shownAnswer = nil
     generated = [:]
   }
 
@@ -263,6 +284,7 @@ public actor Orchestrator {
         } catch {
           return await finish(.failed(String(describing: error)), started: started, plan: plan)
         }
+        isLastStep = index == plan.steps.count - 1
         switch try await runStep(step) {
         case .done:
           completed.append(step.id)
@@ -350,7 +372,7 @@ public actor Orchestrator {
       }
     await deps.presenter.update(status)
     logger.info("task \(self.taskId) \(outcome.label)")
-    return TaskResult(outcome: outcome, stats: stats, plan: plan)
+    return TaskResult(outcome: outcome, stats: stats, plan: plan, answer: shownAnswer)
   }
 
   // MARK: - One step
@@ -374,8 +396,11 @@ public actor Orchestrator {
     case .generate:
       return try await runGenerateStep(step)
     case .show:
+      shownAnswer = step.action.text
       await deps.presenter.showAnswer(step.action.text ?? "")
       return .done
+    case .terminal:
+      return try await runTerminalStep(step)
     default:
       return try await runUIStep(step)
     }
@@ -429,6 +454,79 @@ public actor Orchestrator {
     return .done
   }
 
+  // MARK: - Terminal
+
+  /// A `terminal` step: a small agent loop. The model proposes one command at a time; commands
+  /// that only read run at once, commands that change something wait for the user's OK in the
+  /// pill, forbidden ones never run (the model hears why and may take another way). The output
+  /// goes back to the model until it reports the goal reached; its summary is shown in the pill
+  /// (or kept as `{{value}}` for later steps).
+  private func runTerminalStep(_ step: Step) async throws -> StepResult {
+    guard let shell = deps.shell, let model = deps.reasoning ?? deps.planner else {
+      return .failed(text.terminalUnavailable)
+    }
+    let directory =
+      await deps.terminalDirectory?() ?? FileManager.default.homeDirectoryForCurrentUser.path
+    let goal = step.action.text ?? step.intent
+    var history: [TerminalTurn] = []
+    for turn in 0..<Self.terminalTurns {
+      try Task.checkCancellation()
+      await deps.presenter.update(
+        AgentStatus(phase: .planning, activity: text.activity(for: step.action), target: goal, mind: .system2))
+      let request = TerminalRequest(
+        goal: goal, userRequest: stats.request, directory: directory, frontmostApp: await activeApp()?.displayName,
+        history: history, locale: settings.language, turnsLeft: Self.terminalTurns - turn, earlier: earlier)
+      let move = try await timedReasoning(phase: "terminal", model: model) {
+        try await model.nextTerminalMove(request)
+      }
+      if move.isDone {
+        let summary = (move.summary ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        await logEntry(.reasoning, stepId: step.id, reason: "terminal-done", detail: summary)
+        if let name = step.action.value?.trimmingCharacters(in: .whitespaces), !name.isEmpty {
+          generated[name] = summary
+        }
+        // Always shown: the user should see what changed in their files.
+        if !summary.isEmpty {
+          shownAnswer = summary
+          await deps.presenter.showAnswer(summary)
+        }
+        return .done
+      }
+      let command = move.command ?? ""
+      let safety = await CommandClassifier.judge(
+        command, purpose: move.purpose, directory: directory, decision: deps.decision)
+      switch safety {
+      case .refuse(let reason):
+        await logEntry(.action, stepId: step.id, reason: "refused", detail: "\(reason): \(command)")
+        history.append(TerminalTurn(purpose: move.purpose, command: command, outcome: .refused("forbidden: \(reason)")))
+        continue
+      case .confirm(let reason):
+        await deps.presenter.update(
+          AgentStatus(phase: .confirming, activity: text.confirm, target: move.purpose, mind: .system1))
+        guard await deps.presenter.confirmCommand(text.commandPrompt(move.purpose, command, reason)) else {
+          await logEntry(.action, stepId: step.id, reason: "declined", detail: command)
+          return .declined
+        }
+      case .auto:
+        break
+      }
+      try Task.checkCancellation()
+      await deps.presenter.update(
+        AgentStatus(phase: .acting, activity: "$ " + Self.shortCommand(command), target: move.purpose, mind: .system1))
+      let result = try await shell.run(command, directory: directory, timeout: .seconds(120))
+      await logEntry(
+        .action, stepId: step.id, reason: result.exitCode == 0 ? nil : "exit \(result.exitCode)",
+        detail: "$ \(command) → \(result.output.count) characters")
+      history.append(TerminalTurn(purpose: move.purpose, command: command, outcome: .ran(result)))
+    }
+    return .failed(text.terminalTooLong)
+  }
+
+  static func shortCommand(_ command: String) -> String {
+    let line = command.split(separator: "\n").first.map(String.init) ?? command
+    return line.count > 60 ? String(line.prefix(60)) + "…" : line
+  }
+
   /// The window's text in reading order: labels and values, consecutive repeats dropped, at most
   /// `limit` characters.
   static func readableText(_ snapshot: DriverSnapshotResult?, limit: Int = 24_000) -> [String] {
@@ -460,7 +558,9 @@ public actor Orchestrator {
       attempt += 1
       await deps.presenter.update(AgentStatus(phase: .acting, activity: text.activity(for: step.action), target: text.target(for: step), mind: .system1))
       do {
-        let report = try await deps.actuator.execute(ActionCommand(action: step.action, app: currentApp, windowId: nil, target: .none))
+        let activate = !settings.workInBackground || isLastStep
+        let report = try await deps.actuator.execute(
+          ActionCommand(action: step.action, app: currentApp, windowId: nil, target: .none, activate: activate))
         await logEntry(.action, stepId: step.id, detail: "\(step.action.kind.rawValue) via \(report.route)")
         if let app = report.app { currentApp = app } else if let front = await deps.perceiver.frontmostApp() { currentApp = front }
       } catch let error as ActuationError {
@@ -672,11 +772,13 @@ public actor Orchestrator {
   }
 
   private func reasoningContext(includeScreenshot: Bool) async throws -> ReasoningContext {
-    let front = await deps.perceiver.frontmostApp()
+    // During a task the app it works in, which may be behind the user's app (repairs).
+    let front = await activeApp()
     let apps = await deps.perceiver.runningAppNames()
     var context = ReasoningContext(
       frontmostApp: front?.displayName, runningApps: apps, locale: settings.language)
     context.memories = await memoryNotes(app: front?.displayName)
+    context.earlier = earlier
     guard let front, front.pid != deps.ownPid else { return context }
     let observation = try await deps.perceiver.observe(front, includeScreenshot: includeScreenshot && settings.sendScreenshots)
     guard !observation.blocked else { return context }

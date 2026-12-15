@@ -3,50 +3,81 @@ import Foundation
 import InputUI
 import ReflexCore
 
-/// Requests that need no action on the Mac ("Wie wird das Wetter morgen?") are answered right
-/// below the input, streamed; everything else runs as a task. Clear commands skip the check, the
-/// rest is one System 1 question (~0.3 s) while the panel shows "Denke nach…".
+/// Every request first goes through System 1, in parallel: does it build on earlier requests of
+/// this session (then their lines go along, `ContextCarry`), and does it need no action on the
+/// Mac ("Wie wird das Wetter morgen?", then it is answered right below the input, streamed)?
+/// Clear commands without a session skip both and start at once.
 extension AppController {
   func submit(_ request: String) {
     // A new request replaces whatever still runs: Enter never silently does nothing.
     if currentTask != nil { stopTask(reason: "new request") }
     answerTask?.cancel()
     answerTask = nil
-    guard settings.directAnswers, !RequestRouter.looksLikeCommand(request),
-      let answerer = ModelFactory.answerer(settings, secrets: secrets),
-      let decision = try? ModelFactory.decision(settings.decision, secrets: secrets)
+    let recent = ContextCarry.recent(session)
+    let command = RequestRouter.looksLikeCommand(request)
+    let answerer = settings.directAnswers && !command ? ModelFactory.answerer(settings, secrets: secrets) : nil
+    guard let decision = try? ModelFactory.decision(settings.decision, secrets: secrets),
+      answerer != nil || !recent.isEmpty
     else {
-      runAsTask(request)
+      runAsTask(request, earlier: [])
       return
     }
     let front = frontmostAppName()
-    let history = conversation
     panelModel.status = "Denke nach…"
     answerTask = Task { [weak self] in
-      let route = await RequestRouter.route(request, frontmostApp: front, history: history, decision: decision)
+      async let carried = ContextCarry.select(request, earlier: recent, decision: decision)
+      async let routed: RequestRouter.Route =
+        answerer == nil
+        ? .task
+        : RequestRouter.route(
+          request, frontmostApp: front, history: recent.map { ChatTurn(question: $0.request, answer: $0.outcome) },
+          decision: decision)
+      let (earlier, route) = await (carried, routed)
       guard let self, !Task.isCancelled else { return }
       self.panelModel.status = nil
-      self.log.notice("request routed to \(route == .answer ? "answer" : "task")")
-      guard route == .answer else {
-        self.runAsTask(request)
-        return
+      self.log.notice(
+        "request routed to \(route == .answer ? "answer" : "task"), \(earlier.count) earlier request(s) carried")
+      if route == .answer, let answerer {
+        await self.streamAnswer(
+          request, answerer: answerer, frontmostApp: front,
+          history: earlier.map { ChatTurn(question: $0.request, answer: $0.outcome) })
+      } else {
+        self.runAsTask(request, earlier: earlier.map(\.line))
       }
-      await self.streamAnswer(request, answerer: answerer, frontmostApp: front, history: history)
     }
   }
 
-  /// Escape or a task: the panel's conversation ends.
+  /// Escape: a running answer stops. The session stays: System 1 decides per request whether it
+  /// still matters.
   func endConversation() {
     answerTask?.cancel()
     answerTask = nil
-    conversation = []
   }
 
-  private func runAsTask(_ request: String) {
+  /// A finished task joins the session, with its result and any answer it showed.
+  func remember(request: String, result: TaskResult) {
+    var outcome =
+      switch result.outcome {
+      case .succeeded: "erledigt"
+      case .stopped: "gestoppt"
+      case .declined: "abgebrochen"
+      case .failed(let why): "fehlgeschlagen: \(why)"
+      case .needsInput(let question): "Rückfrage: \(question)"
+      }
+    if let answer = result.answer, !answer.isEmpty { outcome += "; gezeigt: \(answer)" }
+    record(EarlierRequest(request: request, outcome: outcome))
+  }
+
+  private func record(_ entry: EarlierRequest) {
+    session.append(entry)
+    if session.count > 20 { session.removeFirst(session.count - 20) }
+  }
+
+  private func runAsTask(_ request: String, earlier: [String]) {
     endConversation()
     panelModel.clear()
     panel.dismiss()
-    startTask(request)
+    startTask(request, earlier: earlier)
   }
 
   private func streamAnswer(
@@ -62,7 +93,7 @@ extension AppController {
       guard !Task.isCancelled else { return }
       panelModel.finishAnswer()
       if let text = panelModel.answer?.text, !text.isEmpty {
-        conversation.append(ChatTurn(question: question, answer: text))
+        record(EarlierRequest(request: question, outcome: "beantwortet: \(text)"))
       }
     } catch {
       guard !Task.isCancelled, !(error is CancellationError) else { return }
@@ -71,9 +102,8 @@ extension AppController {
     }
   }
 
-  private static func shortReason(_ error: Error) -> String {
-    let text = (error as? CustomStringConvertible)?.description ?? error.localizedDescription
-    return String(text.prefix(160))
+  private static func shortReason(_ error: any Error) -> String {
+    String(String(describing: error).prefix(160))
   }
 
   private func frontmostAppName() -> String? {

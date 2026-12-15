@@ -75,6 +75,7 @@ targets:
         # Agent app: no Dock icon, no main menu bar (menu bar extra only).
         LSUIElement: true
         NSMicrophoneUsageDescription: Reflex hört zu, während du die Push-to-talk-Taste hältst, und schreibt deine Anweisung lokal auf diesem Mac mit.
+        NSAppleEventsUsageDescription: Reflex fragt den Finder, welcher Ordner gerade offen ist, wenn du Dateien in „diesem Ordner“ bearbeiten lässt.
         NSSpeechRecognitionUsageDescription: Reflex nutzt die Spracherkennung von macOS als Ausweichlösung, solange das lokale Sprachmodell noch lädt.
         NSHumanReadableCopyright: ''
     entitlements:
@@ -84,6 +85,8 @@ targets:
         # (HANDOFF §8.2). Hardened runtime is on; it needs the audio-input exception for the mic.
         com.apple.security.app-sandbox: false
         com.apple.security.device.audio-input: true
+        # Asks Finder for its open folder (terminal steps on "diesen Ordner").
+        com.apple.security.automation.apple-events: true
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: $(REFLEX_BUNDLE_ID)

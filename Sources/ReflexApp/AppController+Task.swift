@@ -1,3 +1,4 @@
+import AppKit
 import Actuation
 import DriverHost
 import Foundation
@@ -16,8 +17,9 @@ struct Pipeline {
 
 extension AppController {
   /// Plans with System 2 and executes (§6.3).
-  func startTask(_ request: String) {
-    launch(request) { orchestrator in await orchestrator.run(request: request) }
+  /// `earlier`: lines of earlier requests this one builds on (`ContextCarry`).
+  func startTask(_ request: String, earlier: [String] = []) {
+    launch(request) { orchestrator in await orchestrator.run(request: request, earlier: earlier) }
   }
 
   /// Phase 4 acceptance (4.5): the Notes task with a fixed plan, System 1 only.
@@ -67,11 +69,12 @@ extension AppController {
     let generation = taskGeneration
     currentTask = Task { [weak self] in
       let result = await body(orchestrator)
-      self?.taskFinished(result, generation: generation)
+      self?.taskFinished(result, request: label, generation: generation)
     }
   }
 
-  private func taskFinished(_ result: TaskResult, generation: Int) {
+  private func taskFinished(_ result: TaskResult, request: String, generation: Int) {
+    remember(request: request, result: result)
     // A stopped task finishes later; Stop already cleaned up and a new task may be running.
     guard generation == taskGeneration else {
       log.notice("stopped task ended: \(result.outcome.label)")
@@ -112,7 +115,8 @@ extension AppController {
         perceiver: pipeline.perceiver, candidates: CandidateBuilder(), actuator: pipeline.actuator,
         decision: decision, reasoning: reasoning, difficultReasoning: difficult, presenter: presenter,
         log: pipeline.log, ownPid: Int(ProcessInfo.processInfo.processIdentifier), planner: planner,
-        planCache: planCache, memory: settings.memory ? memory : nil),
+        planCache: planCache, memory: settings.memory ? memory : nil, shell: LocalShell(),
+        terminalDirectory: { await Self.finderFolder() }),
       settings: settings)
   }
 
@@ -126,6 +130,23 @@ extension AppController {
       perceiver: LivePerceiver(driver: driver, blockedBundleIds: settings.blockedApps),
       actuator: LiveActuator(driver: driver),
       log: DecisionLog(directory: logs, saveImages: settings.logImages))
+  }
+
+  /// The folder open in the frontmost Finder window, for terminal steps on "diesen Ordner".
+  /// Asked through osascript in a child process, so the first-time permission prompt never
+  /// blocks the main thread. Nil when Finder is not in front or has no window.
+  nonisolated static func finderFolder() async -> String? {
+    let front = await MainActor.run { NSWorkspace.shared.frontmostApplication?.bundleIdentifier }
+    guard front == "com.apple.finder" else { return nil }
+    let script =
+      "osascript -e 'tell application \"Finder\" to if (count of Finder windows) > 0 then return POSIX path of (target of front Finder window as alias)'"
+    guard
+      let result = try? await LocalShell().run(
+        script, directory: FileManager.default.homeDirectoryForCurrentUser.path, timeout: .seconds(15)),
+      result.exitCode == 0
+    else { return nil }
+    let path = result.output.trimmingCharacters(in: .whitespacesAndNewlines)
+    return path.hasPrefix("/") ? path : nil
   }
 
   enum PipelineError: Error, CustomStringConvertible {

@@ -27,7 +27,7 @@ public enum ActionMapper {
 
   public static func primitive(for action: Action, target: ResolvedTarget) throws -> DriverPrimitive {
     switch action.kind {
-    case .openApp, .openURL, .wait, .generate, .show:
+    case .openApp, .openURL, .wait, .generate, .show, .terminal:
       throw Failure.notADriverAction(action.kind)
 
     case .press:

@@ -40,8 +40,8 @@ final class AppController {
   let windows = WindowRegistry()
   /// Routing and streaming of a direct answer in the panel (`AppController+Answer.swift`).
   var answerTask: Task<Void, Never>?
-  /// Questions answered in this panel session, for follow-ups.
-  var conversation: [ChatTurn] = []
+  /// Recent requests and their results (tasks and answers), for requests that build on them.
+  var session: [EarlierRequest] = []
 
   init() {
     settings = settingsStore.load()
@@ -52,6 +52,7 @@ final class AppController {
     installStatusItem()
     panelModel.onSubmit = { [weak self] request in self?.submit(request) }
     panelModel.onCancel = { [weak self] in self?.escapePressed() }
+    panelModel.onFocusLost = { [weak self] in self?.panel.dismiss() }
     presenter.onStop = { [weak self] in self?.stopTask(reason: "stop button") }
     hotkeys = HotkeyController(
       onOpenPanel: { [weak self] in self?.togglePanel() },

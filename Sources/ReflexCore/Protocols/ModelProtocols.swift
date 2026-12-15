@@ -101,13 +101,17 @@ public struct ReasoningContext: Sendable, Equatable {
   public var now: Date
   /// Notes from earlier tasks (the agent's memory) that may apply to this request.
   public var memories: [String]
+  /// Earlier requests of this conversation and what came of them, when the new request builds
+  /// on them (`ContextCarry`); empty otherwise.
+  public var earlier: [String]
 
   public init(
     frontmostApp: String? = nil, windowTitle: String? = nil, runningApps: [String] = [],
     visibleElements: [String] = [], screenshot: ImageAsset? = nil, locale: String = "de_DE",
-    now: Date = Date(), memories: [String] = []
+    now: Date = Date(), memories: [String] = [], earlier: [String] = []
   ) {
     self.memories = memories
+    self.earlier = earlier
     self.frontmostApp = frontmostApp
     self.windowTitle = windowTitle
     self.runningApps = runningApps
@@ -185,6 +189,8 @@ public protocol ReasoningModel: Sendable {
   func repair(_ request: RepairRequest) async throws -> PlanPatch
   /// Writes the text a `generate` step asks for. Returns only the text to insert.
   func generate(_ request: GenerationRequest) async throws -> String
+  /// The next shell command of a `terminal` step, or done with a summary.
+  func nextTerminalMove(_ request: TerminalRequest) async throws -> TerminalMove
   /// Opens the connection ahead of the first call (panel opened, Phase 7). Best effort.
   func warmUp() async
 }
@@ -192,4 +198,5 @@ public protocol ReasoningModel: Sendable {
 extension ReasoningModel {
   public func warmUp() async {}
   public func generate(_ request: GenerationRequest) async throws -> String { throw GenerationError.unsupported }
+  public func nextTerminalMove(_ request: TerminalRequest) async throws -> TerminalMove { throw TerminalError.unsupported }
 }

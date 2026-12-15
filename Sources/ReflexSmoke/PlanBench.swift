@@ -356,6 +356,19 @@ extension PlanBench {
         return p.steps[g...].contains { $0.action.kind == .type && ($0.action.text ?? "").contains("{{") } ? nil : "generated text never typed"
       },
       BenchFixture(
+        id: "tidy", request: "Räume diesen Ordner auf",
+        context: ctx("Finder", "Downloads", finder, running: ["Google Chrome"])
+      ) { p in
+        p.steps.contains { $0.action.kind == .terminal } ? nil : "no terminal step"
+      },
+      BenchFixture(
+        id: "calendar-read", request: "Was steht morgen in meinem Kalender?",
+        context: ctx("Finder", "Schreibtisch", finder, running: ["Calendar"])
+      ) { p in
+        guard p.steps.contains(where: { $0.action.kind == .generate }) else { return "no generate" }
+        return p.steps.contains { $0.action.keys == "cmd+0" } ? "wrong shortcut cmd+0" : nil
+      },
+      BenchFixture(
         id: "safari", request: "Öffne apple.com in Safari",
         context: ctx("Finder", "Schreibtisch", finder, running: ["Safari"])
       ) { p in

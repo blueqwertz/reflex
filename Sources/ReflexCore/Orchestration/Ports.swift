@@ -125,12 +125,15 @@ public struct ActionCommand: Sendable, Equatable {
   public var app: AppRef?
   public var windowId: Int?
   public var target: ResolvedTarget
+  /// open_app / open_url: bring the app forward. False opens it behind the user's app.
+  public var activate: Bool
 
-  public init(action: Action, app: AppRef?, windowId: Int?, target: ResolvedTarget) {
+  public init(action: Action, app: AppRef?, windowId: Int?, target: ResolvedTarget, activate: Bool = true) {
     self.action = action
     self.app = app
     self.windowId = windowId
     self.target = target
+    self.activate = activate
   }
 }
 
@@ -213,9 +216,12 @@ public protocol AgentPresenter: Sendable {
   func offerToContinue(_ message: String) async -> Bool
   /// Shows an answer to read (a `show` step): the pill grows into a card until it is closed.
   func showAnswer(_ text: String) async
+  /// A shell command that changes something: run it? ("Ausführen" / "Abbrechen").
+  func confirmCommand(_ prompt: String) async -> Bool
 }
 
 extension AgentPresenter {
   public func showAnswer(_ text: String) async {}
   public func offerToContinue(_ message: String) async -> Bool { await confirm(message) }
+  public func confirmCommand(_ prompt: String) async -> Bool { await confirm(prompt) }
 }

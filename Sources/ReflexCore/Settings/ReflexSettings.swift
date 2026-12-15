@@ -40,6 +40,9 @@ public struct ReflexSettings: Codable, Sendable, Equatable {
   public var directAnswers: Bool
   /// Model for direct answers; nil uses the planner's model with web search (`answerModel`).
   public var answer: ModelSettings?
+  /// Operate apps without bringing them forward: open_app and open_url start them in the
+  /// background, unless it is the plan's last step (the user then wants to see the app).
+  public var workInBackground: Bool
 
   // Privacy (§8.10).
   /// Bundle ids for which no screenshot and no AX text ever leaves the Mac.
@@ -87,6 +90,7 @@ public struct ReflexSettings: Codable, Sendable, Equatable {
     transcriptCleanup: ModelSettings? = nil,
     directAnswers: Bool = true,
     answer: ModelSettings? = nil,
+    workInBackground: Bool = true,
     blockedApps: [String] = Self.defaultBlockedApps,
     sendScreenshots: Bool = true,
     logImages: Bool = false,
@@ -118,6 +122,7 @@ public struct ReflexSettings: Codable, Sendable, Equatable {
     self.transcriptCleanup = transcriptCleanup
     self.directAnswers = directAnswers
     self.answer = answer
+    self.workInBackground = workInBackground
     self.blockedApps = blockedApps
     self.sendScreenshots = sendScreenshots
     self.logImages = logImages
@@ -214,7 +219,7 @@ public struct ReflexSettings: Codable, Sendable, Equatable {
 extension ReflexSettings {
   private enum CodingKeys: String, CodingKey {
     case speech, speechCommit, decision, planner, reasoning, reasoningDifficult, offeredModels, knownModels
-    case thresholdsByModel, speechLanguage, speechMode, live, editBeforeSend, cleanTranscripts, transcriptCleanup, directAnswers, answer, blockedApps
+    case thresholdsByModel, speechLanguage, speechMode, live, editBeforeSend, cleanTranscripts, transcriptCleanup, directAnswers, answer, workInBackground, blockedApps
     case sendScreenshots, logImages, planScreenshot, postCheckScreenshot, planCache, memory, showMindBadge, language, maxStepsPerTask, maxRepairsPerTask
     case settleDelay, maxCandidates
   }
@@ -249,6 +254,7 @@ extension ReflexSettings {
     transcriptCleanup = try c.decodeIfPresent(ModelSettings.self, forKey: .transcriptCleanup)
     directAnswers = try c.decodeIfPresent(Bool.self, forKey: .directAnswers) ?? d.directAnswers
     answer = try c.decodeIfPresent(ModelSettings.self, forKey: .answer)
+    workInBackground = try c.decodeIfPresent(Bool.self, forKey: .workInBackground) ?? d.workInBackground
     blockedApps = try c.decodeIfPresent([String].self, forKey: .blockedApps) ?? d.blockedApps
     sendScreenshots = try c.decodeIfPresent(Bool.self, forKey: .sendScreenshots) ?? d.sendScreenshots
     logImages = try c.decodeIfPresent(Bool.self, forKey: .logImages) ?? d.logImages

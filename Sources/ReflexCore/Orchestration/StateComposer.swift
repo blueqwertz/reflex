@@ -30,6 +30,7 @@ public enum StateComposer {
     case .wait: "wait"
     case .generate: "write text: \(quoted(action.text ?? ""))"
     case .show: "show the user: \(quoted(action.text ?? ""))"
+    case .terminal: "run shell commands to: \(quoted(action.text ?? ""))"
     }
   }
 

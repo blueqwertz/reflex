@@ -33,12 +33,12 @@ enum ClaudePlanSchema {
   static let action: JSONValue = object([
     "kind": enumeration(
       ActionKind.allCases.map(\.rawValue),
-      "open_app: launch/activate an app. press: click the target element. type: insert text into the target. set_value: replace the target's value. key: a keyboard chord. scroll: scroll the window. menu: choose a menu bar item. open_url: open a URL. wait: wait for the UI. generate: let an AI model write text from what is on screen now (summarize, translate, draft a reply, extract); the result is used by later steps as {{value}}. show: show text to the user in Reflex's status pill, for answers they want to read."
+      "open_app: launch/activate an app. press: click the target element. type: insert text into the target. set_value: replace the target's value. key: a keyboard chord. scroll: scroll the window. menu: choose a menu bar item. open_url: open a URL. wait: wait for the UI. generate: let an AI model write text from what is on screen now (summarize, translate, draft a reply, extract); the result is used by later steps as {{value}}. show: show text to the user in Reflex's status pill, for answers they want to read. terminal: reach a goal with shell commands (files and folders)."
     ),
     "bundleId": nullable(string("open_app: bundle identifier, e.g. com.apple.Notes.")),
     "appName": nullable(string("open_app: display name when the bundle id is unknown.")),
-    "text": nullable(string("type: the text to insert; a trailing \\n presses Return after it (submits a search or address bar); \\n inside starts a new line; may contain {{name}} of a generate step. generate: the instruction for the AI model, e.g. \"Fasse den Artikel in drei Sätzen zusammen\". show: the text to show, usually {{name}}.")),
-    "value": nullable(string("set_value: the new value, may contain {{name}}. generate: a short name for the result, e.g. summary.")),
+    "text": nullable(string("type: the text to insert; a trailing \\n presses Return after it (submits a search or address bar); \\n inside starts a new line; may contain {{name}} of a generate step. generate: the instruction for the AI model, e.g. \"Fasse den Artikel in drei Sätzen zusammen\". show: the text to show, usually {{name}}. terminal: the goal, in the user's words.")),
+    "value": nullable(string("set_value: the new value, may contain {{name}}. generate: a short name for the result, e.g. summary. terminal: optional name for its summary when a later step uses it.")),
     "keys": nullable(string("key: chord such as cmd+n, return, cmd+shift+s.")),
     "path": nullable(["type": "array", "items": ["type": "string"], "description": "menu: menu path from the menu bar, e.g. [\"Ablage\", \"Neue Notiz\"], in the app's UI language."]),
     "direction": nullable(enumeration(["up", "down", "left", "right"], "scroll: direction, default down.")),
@@ -162,6 +162,18 @@ enum ClaudePlanSchema {
     have not read the content. Text the user dictated word for word is typed directly.
     - When the user wants to read something (a summary, an answer, a value) and names no place \
     to put it, end with a show step that shows it, e.g. generate "summary", then show {{summary}}.
+    - Questions about what an app holds ("Was steht morgen im Kalender?", "Was ist meine letzte \
+    Mail?") are read, not navigated: open the app, then generate from what its window shows \
+    and show it. The generate step reads the whole window (a week view already shows \
+    tomorrow); add a navigation step only when the answer cannot be on screen yet, and only \
+    with a shortcut or control you are sure of (Calendar: cmd+1 day, cmd+2 week, cmd+3 month, \
+    cmd+t today).
+    - Work on files and folders (tidy up or sort a folder, rename or move many files, find \
+    files, sizes, convert images, zip) goes through one terminal step: its text is the goal in \
+    the user's words, e.g. "Den Ordner nach Dateityp in Unterordner sortieren"; add no work the \
+    user did not ask for (no deleting duplicates when asked to tidy up). It runs shell \
+    commands in the folder open in Finder ("dieser Ordner") or the home folder, asks the user \
+    before anything changes, and shows a summary. Do not click through Finder for such work.
     - Mark every step that sends, deletes, pays, publishes or submits as irreversible.
     - Keep plans short. Do not invent facts the user did not give; leave a step out rather than \
     guess its content.
@@ -169,6 +181,8 @@ enum ClaudePlanSchema {
     conditions short.
     - "Notes from earlier tasks" are what Reflex learned on this Mac. Follow them: they \
     override your own guess about which app, website or control the user means.
+    - "Earlier in this conversation" lists requests this one builds on and their results; \
+    resolve "das", "dort", "nochmal" with them.
     """
 
   static func contextLines(_ context: ReasoningContext, maxElements: Int = 120) -> [String] {
@@ -180,6 +194,10 @@ enum ClaudePlanSchema {
     if !context.memories.isEmpty {
       lines.append("Notes from earlier tasks:")
       lines += context.memories.map { "- \($0)" }
+    }
+    if !context.earlier.isEmpty {
+      lines.append("Earlier in this conversation:")
+      lines += context.earlier.map { "- \($0)" }
     }
     if !context.runningApps.isEmpty { lines.append("Running apps: \(context.runningApps.joined(separator: ", "))") }
     if !context.visibleElements.isEmpty {
@@ -215,7 +233,11 @@ enum ClaudePlanSchema {
     }
     lines.append("")
     lines += contextLines(r.context)
-    lines += ["", closing ?? "Call \(repairTool). Patch from the current step unless an earlier step must be redone."]
+    lines += [
+      "",
+      closing
+        ?? "Call \(repairTool). Patch from the current step unless an earlier step must be redone. Every new step must do something: never add a placeholder or empty step; to skip a step, patch from it without it.",
+    ]
     return lines.joined(separator: "\n")
   }
 
@@ -296,5 +318,79 @@ enum ClaudePlanSchema {
     lines += r.content.isEmpty ? ["(none readable)"] : r.content
     if r.screenshot != nil { lines.append("\nA screenshot of the window is attached.") }
     return lines.joined(separator: "\n")
+  }
+
+  // MARK: Terminal
+
+  static let terminalTool = "submit_command"
+
+  static let terminalSchema: JSONValue = object([
+    "purpose": string("What this command is for, in the user's language, a few words (\"Dateien zählen\"). When done: empty."),
+    "command": string("One zsh command line to run next. Empty when the goal is reached or cannot be reached."),
+    "summary": string("When done: what was done (or why not), for the user, in their language; short, plain text, may list moved files briefly. Otherwise empty."),
+  ])
+
+  static let terminalToolDefinition = tool(
+    name: terminalTool, description: "Submit the next command, or finish with a summary. Call exactly once.",
+    schema: terminalSchema)
+
+  static let terminalRules = """
+    You are Reflex's terminal agent on the user's Mac (macOS, zsh). You reach a goal by running \
+    one shell command at a time and reading its output; the user sees a summary at the end.
+
+    Rules:
+    - Look before you change: list the folder first (ls -la, find with -maxdepth), then act.
+    - Commands that change something are shown to the user for an OK, one by one: do as much \
+    as sensible in one command (mkdir -p A B C && mv -n … ) so the user confirms few times.
+    - Never delete. To remove something, move it to ~/.Trash. Never overwrite: mv -n, cp -n.
+    - Quote paths ("…") — names contain spaces and umlauts. Stay inside the folder you were \
+    given unless the goal names another place. No sudo, no network, no installing software.
+    - Keep output small (head, wc -l, -maxdepth). The output is shortened when long.
+    - "This folder"/"dieser Ordner" is the working folder. If Finder showed none and the goal \
+    needs one, the working folder is the home folder: ask nothing, use what fits or finish \
+    with a summary that says which folder is meant.
+    - When a command was refused or failed, take another way or finish with a summary.
+    - Finish (empty command) as soon as the goal is reached, with a summary of what changed.
+    """
+
+  static let terminalSystem = terminalRules + "\n- Answer only by calling the tool you are given."
+  static let terminalJSONSystem = terminalRules + "\n- Answer only with the JSON object the response schema describes."
+
+  static func terminalPrompt(_ r: TerminalRequest) -> String {
+    var lines = ["Goal: \(r.goal)", "User request: \(r.userRequest)", "Locale: \(r.locale)", "Working folder: \(r.directory)"]
+    if let app = r.frontmostApp { lines.append("Frontmost app: \(app)") }
+    if !r.earlier.isEmpty {
+      lines.append("Earlier in this conversation:")
+      lines += r.earlier.map { "- \($0)" }
+    }
+    lines.append("")
+    if r.history.isEmpty {
+      lines.append("No command has run yet.")
+    } else {
+      lines.append("Commands so far:")
+      for (i, turn) in r.history.enumerated() {
+        lines.append("[\(i + 1)] \(turn.purpose)")
+        lines.append("$ \(turn.command)")
+        switch turn.outcome {
+        case .ran(let result):
+          lines.append("exit \(result.exitCode)\(result.timedOut ? " (timed out)" : "")")
+          lines.append(result.output.isEmpty ? "(no output)" : result.output)
+        case .refused(let reason):
+          lines.append("NOT RUN: \(reason)")
+        }
+      }
+    }
+    lines.append("")
+    lines.append("Commands left: \(r.turnsLeft). Submit the next command, or finish with a summary.")
+    return lines.joined(separator: "\n")
+  }
+
+  static func terminalMove(_ input: JSONValue) throws -> TerminalMove {
+    struct Move: Decodable { var purpose: String?; var command: String?; var summary: String? }
+    let move = try input.decode(Move.self)
+    let command = move.command?.trimmingCharacters(in: .whitespacesAndNewlines)
+    return TerminalMove(
+      purpose: move.purpose ?? "", command: (command?.isEmpty ?? true) ? nil : command,
+      summary: move.summary?.trimmingCharacters(in: .whitespacesAndNewlines))
   }
 }

@@ -33,9 +33,16 @@ public final class StatusPillModel {
   /// The pill's text: the confirmation prompt, else the status line with the changing thinking
   /// word in place of the activity.
   var line: String {
-    if let confirmPrompt { return confirmPrompt }
+    if let confirmPrompt { return confirmPrompt.components(separatedBy: "\n").first ?? confirmPrompt }
     guard let word = thinkingWord else { return status.line }
     return status.target.map { "\(word) · \($0)" } ?? word
+  }
+
+  /// The rest of a multi-line prompt (the shell command to confirm), shown below the pill.
+  var confirmDetail: String? {
+    guard let confirmPrompt, let cut = confirmPrompt.firstIndex(of: "\n") else { return nil }
+    let rest = confirmPrompt[confirmPrompt.index(after: cut)...].trimmingCharacters(in: .whitespacesAndNewlines)
+    return rest.isEmpty ? nil : rest
   }
 
   private func updateThinking() {
@@ -146,6 +153,19 @@ struct StatusPillView: View {
   var body: some View {
     VStack(alignment: .leading, spacing: 0) {
       header
+      if let detail = model.confirmDetail {
+        Text(detail)
+          .font(.system(size: 12, design: .monospaced))
+          .foregroundStyle(.white.opacity(0.9))
+          .lineLimit(8)
+          .truncationMode(.middle)
+          .textSelection(.enabled)
+          .frame(maxWidth: 560, alignment: .leading)
+          .fixedSize(horizontal: false, vertical: true)
+          .padding(.horizontal, 14)
+          .padding(.bottom, 12)
+          .transition(.opacity.combined(with: .move(edge: .top)))
+      }
       if let answer = model.answer {
         AnswerCard(text: answer, german: model.german, close: model.onCloseAnswer)
           .transition(.opacity.combined(with: .move(edge: .top)))
@@ -183,13 +203,11 @@ struct StatusPillView: View {
           removal: .push(from: .top).combined(with: .opacity)))
 
       if model.showMindBadge, model.confirmPrompt == nil, let mind = model.status.mind {
-        // System 2 thinks (brain), System 1 looks and acts (bolt). The symbol morphs on a switch.
-        Image(systemName: mind == .system2 ? "brain" : "bolt.fill")
-          .font(.system(size: 12, weight: .semibold))
-          .foregroundStyle(mind == .system2 ? Color.purple.opacity(0.9) : Color.orange.opacity(0.9))
-          .contentTransition(.symbolEffect(.replace.downUp))
-          .symbolEffect(.pulse, options: .repeating, isActive: model.dot == .thinking || model.dot == .acting)
-          .frame(width: 16)
+        Text(mind.rawValue)
+          .font(.system(size: 10, weight: .semibold, design: .monospaced))
+          .foregroundStyle(.white.opacity(0.55))
+          .contentTransition(.numericText())
+          .animation(.smooth, value: mind)
           .help(mind == .system2 ? "System 2 (Planen)" : "System 1 (Sehen und Handeln)")
           .transition(.blurReplace)
       }
@@ -277,6 +295,9 @@ private struct PillButtonStyle: ButtonStyle {
   func makeBody(configuration: Configuration) -> some View {
     configuration.label
       .font(.system(size: 12, weight: .semibold))
+      .lineLimit(1)
+      // Never wrap ("Weiter versuchen", "Stop" with its icon): the pill grows instead.
+      .fixedSize()
       .foregroundStyle(.white)
       .padding(.horizontal, 10)
       .padding(.vertical, 5)

@@ -89,12 +89,16 @@ public enum ActionKind: String, Codable, Sendable, Equatable, CaseIterable {
   /// Show `text` to the user in the status pill (an answer, a summary to read); may contain
   /// `{{name}}`.
   case show
+  /// Reach a goal with shell commands (files and folders: tidy up, rename, find, convert);
+  /// `text` is the goal, `value` an optional name for the summary (`{{name}}`). Runs as a small
+  /// agent loop; commands that change something need the user's OK.
+  case terminal
 
   /// Whether the action is aimed at one element (and therefore needs grounding).
   public var needsElement: Bool {
     switch self {
     case .press, .type, .setValue: true
-    case .scroll, .openApp, .key, .menu, .openURL, .wait, .generate, .show: false
+    case .scroll, .openApp, .key, .menu, .openURL, .wait, .generate, .show, .terminal: false
     }
   }
 }
@@ -173,7 +177,7 @@ public struct Action: Codable, Sendable, Equatable {
     case .generate:
       try require(nonEmpty(text), "text")
       try require(nonEmpty(value), "value")
-    case .show:
+    case .show, .terminal:
       try require(nonEmpty(text), "text")
     }
   }

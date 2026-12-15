@@ -270,6 +270,13 @@ extension ChatCompletionsReasoningModel: TranscriptCleaning {
 }
 
 extension ChatCompletionsReasoningModel {
+  public func nextTerminalMove(_ request: TerminalRequest) async throws -> TerminalMove {
+    try await complete(
+      schemaName: "command", schema: ClaudePlanSchema.terminalSchema,
+      prompt: ClaudePlanSchema.terminalPrompt(request), screenshot: nil,
+      system: ClaudePlanSchema.terminalJSONSystem, accept: ClaudePlanSchema.terminalMove)
+  }
+
   public func generate(_ request: GenerationRequest) async throws -> String {
     try await complete(
       schemaName: "text", schema: ClaudePlanSchema.cleanupSchema,

@@ -27,6 +27,8 @@ public final class CommandPanelModel {
 
   public var onSubmit: @MainActor (String) -> Void = { _ in }
   public var onCancel: @MainActor () -> Void = {}
+  /// The panel lost keyboard focus (a click elsewhere): it hides like Spotlight, the text stays.
+  public var onFocusLost: @MainActor () -> Void = {}
 
   public init() {}
 
@@ -183,6 +185,14 @@ public final class CommandPanel: NSPanel {
   }
 
   public override var canBecomeKey: Bool { true }
+
+  /// Like Spotlight: clicking elsewhere hides the panel (not while dictating, where the hot key
+  /// and not the focus decides).
+  public override func resignKey() {
+    super.resignKey()
+    guard isVisible, !model.isListening else { return }
+    model.onFocusLost()
+  }
   public override var canBecomeMain: Bool { false }
 
   /// Escape closes the panel (and, while a task runs, stops it: the owner decides in onCancel).
@@ -209,6 +219,16 @@ public final class CommandPanel: NSPanel {
       self.model.focusToken += 1
       if let input = Self.firstTextInput(in: self.contentView), self.firstResponder !== input {
         self.makeFirstResponder(input)
+      }
+      // Reopened with text from before: all of it selected, so typing replaces it (Spotlight).
+      // After SwiftUI's focus change, which puts the caret at the end.
+      DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) { [weak self] in
+        guard let self, self.isVisible, !self.model.isListening else { return }
+        if let text = self.firstResponder as? NSTextView {
+          text.selectAll(nil)
+        } else if let field = Self.firstTextInput(in: self.contentView) as? NSTextField {
+          field.selectText(nil)
+        }
       }
     }
   }

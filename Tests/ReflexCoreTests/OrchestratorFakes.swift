@@ -131,6 +131,16 @@ actor FakeReasoning: ReasoningModel {
   private(set) var planContexts: [ReasoningContext] = []
   private(set) var generationRequests: [GenerationRequest] = []
   var generatedText = "Kurz: Österreich will wieder Strom exportieren."
+  var terminalMoves: [TerminalMove] = []
+  private(set) var terminalRequests: [TerminalRequest] = []
+
+  func set(terminalMoves: [TerminalMove]) { self.terminalMoves = terminalMoves }
+
+  func nextTerminalMove(_ request: TerminalRequest) async throws -> TerminalMove {
+    terminalRequests.append(request)
+    guard !terminalMoves.isEmpty else { return TerminalMove(purpose: "", summary: "nichts mehr") }
+    return terminalMoves.removeFirst()
+  }
 
   init(plan: Plan? = nil, patches: [PlanPatch] = [], modelId: String = "fake-claude") {
     descriptor = ModelDescriptor(role: .reasoning, provider: "fake", modelId: modelId)
@@ -206,7 +216,7 @@ struct Harness {
     difficultReasoning: FakeReasoning? = nil,
     presenter: RecordingPresenter = RecordingPresenter(), settings: ReflexSettings = ReflexSettings(),
     log: DecisionLog? = nil, planner: (any ReasoningModel)? = nil, planCache: PlanCache? = nil,
-    memory: AgentMemory? = nil
+    memory: AgentMemory? = nil, shell: (any ShellRunning)? = nil
   ) {
     self.perceiver = perceiver
     self.actuator = actuator
@@ -217,7 +227,8 @@ struct Harness {
       dependencies: Orchestrator.Dependencies(
         perceiver: perceiver, candidates: SimpleCandidates(), actuator: actuator, decision: decision,
         reasoning: reasoning, difficultReasoning: difficultReasoning, presenter: presenter, log: log,
-        ownPid: 1, planner: planner, planCache: planCache, memory: memory),
+        ownPid: 1, planner: planner, planCache: planCache, memory: memory, shell: shell,
+        terminalDirectory: { "/Users/test/Downloads" }),
       settings: settings, sleep: { _ in })
   }
 }

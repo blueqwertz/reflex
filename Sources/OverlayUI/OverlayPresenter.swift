@@ -58,11 +58,17 @@ public final class OverlayPresenter: AgentPresenter {
     await ask(prompt, labels: nil)
   }
 
+  public func confirmCommand(_ prompt: String) async -> Bool {
+    await ask(prompt, labels: pillModel.german ? ("Ausführen", "Abbrechen") : ("Run", "Cancel"))
+  }
+
   private func ask(_ prompt: String, labels: (yes: String, no: String)?) async -> Bool {
     answerConfirm(false)  // never two at once
     guard !halted else { return false }
     pillModel.confirmLabels = labels
     pillModel.confirmPrompt = prompt
+    // A prompt with details (a shell command) shows them below the pill.
+    if prompt.contains("\n") { panel.expanded = true }
     present()
     return await withCheckedContinuation { continuation in
       pendingConfirm = continuation
@@ -150,6 +156,7 @@ public final class OverlayPresenter: AgentPresenter {
     pendingConfirm = nil
     pillModel.confirmPrompt = nil
     pillModel.confirmLabels = nil
+    panel.expanded = pillModel.answer != nil
     continuation.resume(returning: ok)
   }
 

@@ -87,15 +87,67 @@ func smokeAnswer(_ settings: ReflexSettings, question: String) async throws {
   print("\n\n[first piece after \(first.map { "\($0)" } ?? "-"), total \(ContinuousClock.now - start)]")
 }
 
+/// `reflex-smoke terminal --dir DIR GOAL`: the terminal agent with the planner model, in DIR.
+/// Reading commands run; changing ones run only when they stay inside DIR (no ~, .., /Users);
+/// refused ones go back to the model, as in the app.
+func smokeTerminal(_ settings: ReflexSettings, goal: String, directory: String) async throws {
+  guard let model = settings.planner ?? Optional(settings.reasoning) else { throw ProviderError.misconfigured("no model") }
+  let key = ProcessInfo.processInfo.environment[ProviderCatalog.info(model.provider)?.secretKey.rawValue ?? ""]
+  let reasoning: any ReasoningModel =
+    ProviderCatalog.info(model.provider)?.api == .anthropicMessages
+    ? try ClaudeReasoningModel(settings: model, apiKey: key)
+    : try ChatCompletionsReasoningModel(settings: model, apiKey: key)
+  var history: [TerminalTurn] = []
+  for turn in 0..<12 {
+    let start = ContinuousClock.now
+    let move = try await reasoning.nextTerminalMove(
+      TerminalRequest(goal: goal, userRequest: goal, directory: directory, history: history, turnsLeft: 12 - turn))
+    print("[\(ContinuousClock.now - start)] \(move.purpose)")
+    if move.isDone {
+      print("DONE: \(move.summary ?? "")")
+      return
+    }
+    let command = move.command ?? ""
+    let safety = CommandClassifier.classify(command)
+    print("  $ \(command)\n  safety: \(safety.map { "\($0)" } ?? "System 1")")
+    let inner = command.replacingOccurrences(of: directory, with: "")
+    let outside = inner.contains("~") || inner.contains("..") || inner.contains("/Users")
+    if case .refuse(let why) = safety {
+      history.append(TerminalTurn(purpose: move.purpose, command: command, outcome: .refused("forbidden: \(why)")))
+      continue
+    }
+    if safety != .auto, outside {
+      print("  (smoke: not run, leaves the folder)")
+      history.append(TerminalTurn(purpose: move.purpose, command: command, outcome: .refused("user declined")))
+      continue
+    }
+    let process = Process()
+    process.executableURL = URL(fileURLWithPath: "/bin/zsh")
+    process.arguments = ["-c", command]
+    process.currentDirectoryURL = URL(fileURLWithPath: directory)
+    let pipe = Pipe()
+    process.standardOutput = pipe
+    process.standardError = pipe
+    try process.run()
+    let data = pipe.fileHandleForReading.readDataToEndOfFile()
+    process.waitUntilExit()
+    let output = String(decoding: data, as: UTF8.self)
+    print(output.split(separator: "\n").prefix(8).map { "    | \($0)" }.joined(separator: "\n"))
+    history.append(
+      TerminalTurn(purpose: move.purpose, command: command, outcome: .ran(ShellResult(exitCode: process.terminationStatus, output: output))))
+  }
+  print("too many commands")
+}
+
 func main() async -> Int32 {
   let args: CLIArguments
   do {
-    args = try CLIArguments(Array(CommandLine.arguments.dropFirst()), valued: ["settings", "image", "record", "variants", "reps", "only", "out"])
+    args = try CLIArguments(Array(CommandLine.arguments.dropFirst()), valued: ["settings", "image", "record", "variants", "reps", "only", "out", "dir"])
   } catch {
     print("\(error)\n\(usage)")
     return 2
   }
-  guard let which = args.positionals.first, ["jev", "claude", "planbench", "answer"].contains(which) else {
+  guard let which = args.positionals.first, ["jev", "claude", "planbench", "answer", "terminal"].contains(which) else {
     print(usage)
     return 2
   }
@@ -108,6 +160,10 @@ func main() async -> Int32 {
     case "jev": try await smokeJev(settings, image: image, transport: transport)
     case "planbench": try await PlanBench.run(settings, args: args, image: image)
     case "answer": try await smokeAnswer(settings, question: args.positionals.dropFirst().joined(separator: " "))
+    case "terminal":
+      try await smokeTerminal(
+        settings, goal: args.positionals.dropFirst().joined(separator: " "),
+        directory: args["dir"] ?? FileManager.default.currentDirectoryPath)
     default: try await smokeClaude(settings, image: image, difficult: args.has("difficult"), transport: transport)
     }
     return 0
