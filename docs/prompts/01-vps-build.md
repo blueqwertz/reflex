@@ -13,7 +13,10 @@ Du arbeitest im Repo `blueqwertz/reflex` (lokal `/home/ubuntu/projects/reflex`) 
 Referenz-Code holen: `scripts/fetch-references.sh` (landet in `references/`, nicht getrackt).
 
 ## Arbeitsweise
-- Arbeite auf dem Branch `dev/vps-build` (vom aktuellen `main`). Ein Commit pro Plan-Schritt, Nachricht beginnt mit der Schritt-Nummer (z. B. `1.1 Vendoring Atd-Treiber`). Regelmäßig pushen.
+- **Ganz am Anfang:** `git status` prüfen. Gibt es unverfolgte oder nicht committete Änderungen, diese zuerst in einem eigenen Commit sichern (`Stand vor Start: <kurze Beschreibung>`), bevor du irgendetwas änderst. Secrets, `.tmp/` und `references/` gehören nicht in den Commit.
+- Arbeite auf dem Branch `dev/vps-build` (vom aktuellen `main`).
+- **Unterwegs oft committen:** nach jedem Plan-Schritt und zusätzlich bei jedem sinnvollen Zwischenergebnis (z. B. Datei-Gruppe kopiert, Target kompiliert, Tests grün). Nachricht beginnt mit der Schritt-Nummer (z. B. `1.1 Vendoring Atd-Treiber`, `2.3 DriverHost: Prozessstart`).
+- **Gepusht wird am Ende** (siehe Abschluss), nicht zwischendurch.
 - Hake im Plan ab: `- [ ]` → `- [x] (<commit>)`, aber **nur `[vps]`-Schritte**. `[mac]`- und `[mensch]`-Schritte bleiben offen.
 - Reihenfolge wie im Plan. Phase 0 überspringen, außer 0.3: Bundle-IDs `at.reflex.app` / `at.reflex.app.dev` als Platzhalter in die Konfiguration, Signatur über Build-Einstellungen von außen setzbar (Vorlage: `references/Atd/apps/macos/project.yml` + `SIGNING.md`).
 - **Übernommener Code** (Atd-Treiber, OCU-Cursor): so wenig ändern wie möglich. Jede Änderung mit `// REFLEX PATCH: <Grund>` markieren und in `Vendor/<Name>/UPSTREAM.md` auflisten. Lizenztexte nach `THIRD_PARTY_NOTICES.md`.
@@ -35,10 +38,10 @@ Referenz-Code holen: `scripts/fetch-references.sh` (landet in `references/`, nic
 Entscheidungen, die das Handoff offen lässt: triff die naheliegende, schreibe sie in `docs/DECISIONS.md` (Datum, Frage, Entscheidung, Grund) und mach weiter. Stopp nur bei echten Blockern (z. B. Lizenzproblem, Widerspruch im Handoff, der die Architektur ändert).
 
 ## Abschluss
-1. PR `dev/vps-build` → `main` öffnen (nicht mergen), Beschreibung: was gebaut wurde, was auf Linux getestet ist, was ungetestet ist.
+1. Nach dem Push (Schritt 3) PR `dev/vps-build` → `main` öffnen (nicht mergen), Beschreibung: was gebaut wurde, was auf Linux getestet ist, was ungetestet ist.
 2. **Übergabe-Notiz für den Mac** `.handoff/vps-build.md`, für einen Agenten ohne jede Erinnerung an diese Sitzung:
    - Stand je Plan-Schritt (fertig / teilweise / offen)
    - Reihenfolge der `[mac]`-Schritte mit exakten Befehlen (`swift build`, `xcodegen`, `xcodebuild …`, `reflex-driverctl …`)
    - Liste der Stellen, bei denen du dir beim Kompilieren unsicher bist (Datei:Zeile, Vermutung)
    - Was der Mensch klicken und anschauen muss
-3. Committen, pushen, kurz melden.
+3. Letzten Commit machen, **dann `git push -u origin dev/vps-build`** (bei Netzwerkfehlern bis zu 4 Versuche mit Pause), kurz melden.
