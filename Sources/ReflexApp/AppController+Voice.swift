@@ -65,16 +65,21 @@ final class VoiceInput {
     panel.isListening = true
     panel.status = nil
     consumer = Task { [weak self] in
+      var partials = 0
       await vad.reset()
       let events = await transcriber.start()
       for await event in events {
         guard let self else { return }
         switch event {
-        case .partial(let text): self.panel.provisional = text
+        case .partial(let text):
+          if !text.isEmpty { partials += 1 }
+          self.panel.provisional = text
         case .final(let text):
           self.log.notice("final: \(text.count, privacy: .public) characters")
           self.panel.appendCommitted(text)
-        case .finished: self.finished()
+        case .finished:
+          self.log.notice("session finished: \(partials, privacy: .public) partials")
+          self.finished()
         }
       }
     }
