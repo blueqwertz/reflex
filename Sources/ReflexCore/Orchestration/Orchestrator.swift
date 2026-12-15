@@ -383,7 +383,7 @@ public actor Orchestrator {
       let request = StateComposer.postCheck(step: step, observation: observation, outline: outline)
       let r2 = try await decide(request, step: step, phase: "post")
       let nextChoice: String? = if case .choice(let c, _, _)? = r2[StateComposer.QuestionID.next] { c } else { nil }
-      let isRetryable = retryable && step.risk != .irreversible && step.action.kind != .type
+      let isRetryable = retryable && Self.mayRepeat(step)
       let verdict = policy.judgePostAction(
         postcondition: r2[StateComposer.QuestionID.postcondition]?.yesProbability,
         anomaly: r2[StateComposer.QuestionID.anomaly]?.yesProbability, next: nextChoice,
@@ -394,6 +394,18 @@ public actor Orchestrator {
         continue
       }
       return verdict
+    }
+  }
+
+  /// Whether a step may be sent again when its postcondition looks unmet. Typing, shortcuts and
+  /// menu commands are not idempotent: a second cmd+w closed a second Chrome tab after the first
+  /// one had worked but the check could not see it (§8.11: never blindly repeat). Those escalate
+  /// instead, so the reasoning model looks at the screen.
+  static func mayRepeat(_ step: Step) -> Bool {
+    guard step.risk != .irreversible else { return false }
+    switch step.action.kind {
+    case .type, .key, .menu, .openURL: return false
+    default: return true
     }
   }
 

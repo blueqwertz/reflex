@@ -186,6 +186,25 @@ import Testing
     #expect(await h.actuator.commands.count == 1)
   }
 
+  // Mac test 2.9: cmd+w worked, the check could not see it, the retry closed a second tab.
+  @Test func shortcutIsNeverRepeatedBlindly() async throws {
+    let decision = ScriptedDecision()
+    await decision.set(post: [(0.1, 0.0, "retry")])
+    let h = Harness(decision: decision)
+    let closeTab = Step(id: "k", intent: "Tab schließen", action: Action(kind: .key, keys: "cmd+w"), postcondition: "Tab zu.")
+    let result = await h.orchestrator.run(plan: Plan(goal: "g", steps: [closeTab]), request: "r")
+    #expect(result.stats.escalations == ["postconditionFailed"])
+    #expect(await h.actuator.commands.count == 1)
+  }
+
+  @Test func onlyIdempotentStepsMayRepeat() {
+    func step(_ action: Action) -> Step { Step(id: "s", intent: "-", action: action, postcondition: "-") }
+    #expect(Orchestrator.mayRepeat(step(Action(kind: .key, keys: "cmd+t"))) == false)
+    #expect(Orchestrator.mayRepeat(step(Action(kind: .menu, path: ["Ablage", "Neu"]))) == false)
+    #expect(Orchestrator.mayRepeat(step(Action(kind: .type, text: "x"))) == false)
+    #expect(Orchestrator.mayRepeat(step(Action(kind: .scroll))) == true)
+  }
+
   @Test func possiblyDispatchedActionIsCheckedNotRepeated() async throws {
     let actuator = FakeActuator(errors: [.refused(code: "exited", message: nil, mayHaveDispatched: true)])
     let decision = ScriptedDecision()
