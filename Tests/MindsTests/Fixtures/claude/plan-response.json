@@ -1,0 +1,41 @@
+{
+  "id": "msg_fixture_plan",
+  "type": "message",
+  "role": "assistant",
+  "model": "claude-sonnet-5-5",
+  "content": [
+    {"type": "thinking", "thinking": "", "signature": "fixture-signature"},
+    {
+      "type": "tool_use",
+      "id": "toolu_fixture_1",
+      "name": "submit_plan",
+      "input": {
+        "goal": "Eine neue Notiz mit dem Text Einkaufen anlegen",
+        "steps": [
+          {
+            "id": "s1", "intent": "Notizen öffnen",
+            "action": {"kind": "open_app", "bundleId": "com.apple.Notes", "appName": "Notizen", "text": null, "value": null, "keys": null, "path": null, "direction": null, "amount": null, "url": null, "seconds": null},
+            "target": null, "precondition": null,
+            "postcondition": "Das Fenster der App Notizen ist vorne.", "risk": "none"
+          },
+          {
+            "id": "s2", "intent": "Neue Notiz anlegen",
+            "action": {"kind": "key", "bundleId": null, "appName": null, "text": null, "value": null, "keys": "cmd+n", "path": null, "direction": null, "amount": null, "url": null, "seconds": null},
+            "target": null, "precondition": "Notizen ist vorne.",
+            "postcondition": "Eine leere Notiz ist geöffnet.", "risk": "reversible"
+          },
+          {
+            "id": "s3", "intent": "Text eingeben",
+            "action": {"kind": "type", "bundleId": null, "appName": null, "text": "Einkaufen", "value": null, "keys": null, "path": null, "direction": null, "amount": null, "url": null, "seconds": null},
+            "target": {"description": "Der Textbereich der neuen Notiz", "roleHint": "AXTextArea", "textHints": null},
+            "precondition": null,
+            "postcondition": "Die Notiz enthält den Text Einkaufen.", "risk": "reversible"
+          }
+        ]
+      }
+    }
+  ],
+  "stop_reason": "tool_use",
+  "stop_details": null,
+  "usage": {"input_tokens": 1200, "output_tokens": 310}
+}

@@ -1,0 +1,27 @@
+{
+  "id": "msg_fixture_invalid",
+  "type": "message",
+  "role": "assistant",
+  "model": "claude-sonnet-5-5",
+  "content": [
+    {
+      "type": "tool_use",
+      "id": "toolu_fixture_bad",
+      "name": "submit_plan",
+      "input": {
+        "goal": "Text eingeben",
+        "steps": [
+          {
+            "id": "s1", "intent": "Text eingeben",
+            "action": {"kind": "type", "bundleId": null, "appName": null, "text": "Hallo", "value": null, "keys": null, "path": null, "direction": null, "amount": null, "url": null, "seconds": null},
+            "target": null, "precondition": null,
+            "postcondition": "Der Text steht im Feld.", "risk": "reversible"
+          }
+        ]
+      }
+    }
+  ],
+  "stop_reason": "tool_use",
+  "stop_details": null,
+  "usage": {"input_tokens": 1100, "output_tokens": 120}
+}

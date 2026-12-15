@@ -104,11 +104,17 @@ public struct ReflexSettings: Codable, Sendable, Equatable {
   public static let defaultReasoning = ModelSettings(
     provider: "anthropic", modelId: "claude-sonnet-5-5",
     endpoint: "https://api.anthropic.com/v1/messages",
-    parameters: ["maxTokens": "8192", "timeoutSeconds": "90", "anthropicVersion": "2023-06-01"])
+    parameters: [
+      "maxTokens": "8192", "timeoutSeconds": "90", "anthropicVersion": "2026-10-21", "effort": "medium",
+      "betas": "server-side-fallback-2026-07-01", "fallbacks": "default",
+    ])
   public static let defaultReasoningDifficult = ModelSettings(
     provider: "anthropic", modelId: "claude-opus-5-5",
     endpoint: "https://api.anthropic.com/v1/messages",
-    parameters: ["maxTokens": "8192", "timeoutSeconds": "120", "anthropicVersion": "2023-06-01"])
+    parameters: [
+      "maxTokens": "16000", "timeoutSeconds": "180", "anthropicVersion": "2026-10-21", "effort": "high",
+      "betas": "server-side-fallback-2026-07-01", "fallbacks": "default",
+    ])
   public static let defaultOfferedModels: [String: [String]] = [
     "speech": ["cohere-fluidaudio:2.0-nano", "cohere-fluidaudio:2.0", "apple:speechanalyzer"],
     "decision": ["typesafe:jev-latest", "typesafe:jev-1.14.0", "typesafe:jev-1.13.0"],

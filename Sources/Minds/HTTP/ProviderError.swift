@@ -16,6 +16,8 @@ public enum ProviderError: Error, Equatable, Sendable, CustomStringConvertible {
   case overloaded(status: Int)
   case http(status: Int, detail: String)
   case badResponse(String)
+  /// The model declined the request (Claude `stop_reason: refusal`); the detail is the category.
+  case refused(String)
   case transport(String)
 
   public var isRetryable: Bool {
@@ -38,6 +40,7 @@ public enum ProviderError: Error, Equatable, Sendable, CustomStringConvertible {
     case .overloaded(let status): "provider overloaded (\(status))"
     case .http(let status, let detail): "HTTP \(status): \(detail)"
     case .badResponse(let s): "unexpected response: \(s)"
+    case .refused(let s): "the model declined: \(s)"
     case .transport(let s): "network: \(s)"
     }
   }

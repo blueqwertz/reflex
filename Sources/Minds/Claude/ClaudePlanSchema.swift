@@ -1,0 +1,158 @@
+import Foundation
+import ReflexCore
+
+/// The fixed JSON schemas Claude fills through tool use (HANDOFF §6.2). They mirror `Plan`,
+/// `Step`, `Action`, `TargetSpec` and `PlanPatch` field by field, so the tool input decodes
+/// straight into our types. Strict tool use needs every object closed and every property
+/// required, so optional fields are `anyOf [T, null]`.
+enum ClaudePlanSchema {
+  static let planTool = "submit_plan"
+  static let repairTool = "submit_repair"
+
+  static func nullable(_ schema: JSONValue) -> JSONValue {
+    ["anyOf": [schema, ["type": "null"]]]
+  }
+
+  static func object(_ properties: [String: JSONValue], description: String? = nil) -> JSONValue {
+    var o: [String: JSONValue] = [
+      "type": "object",
+      "properties": .object(properties),
+      "required": .array(properties.keys.sorted().map { .string($0) }),
+      "additionalProperties": false,
+    ]
+    if let description { o["description"] = .string(description) }
+    return .object(o)
+  }
+
+  static func string(_ description: String) -> JSONValue { ["type": "string", "description": .string(description)] }
+
+  static func enumeration(_ values: [String], _ description: String) -> JSONValue {
+    ["type": "string", "enum": .array(values.map { .string($0) }), "description": .string(description)]
+  }
+
+  static let action: JSONValue = object([
+    "kind": enumeration(
+      ActionKind.allCases.map(\.rawValue),
+      "open_app: launch/activate an app. press: click the target element. type: insert text into the target. set_value: replace the target's value. key: a keyboard chord. scroll: scroll the window. menu: choose a menu bar item. open_url: open a URL. wait: wait for the UI."
+    ),
+    "bundleId": nullable(string("open_app: bundle identifier, e.g. com.apple.Notes.")),
+    "appName": nullable(string("open_app: display name when the bundle id is unknown.")),
+    "text": nullable(string("type: the text to insert; \\n starts a new line.")),
+    "value": nullable(string("set_value: the new value.")),
+    "keys": nullable(string("key: chord such as cmd+n, return, cmd+shift+s.")),
+    "path": nullable(["type": "array", "items": ["type": "string"], "description": "menu: menu path from the menu bar, e.g. [\"Ablage\", \"Neue Notiz\"], in the app's UI language."]),
+    "direction": nullable(enumeration(["up", "down", "left", "right"], "scroll: direction, default down.")),
+    "amount": nullable(["type": "integer", "description": "scroll: pages, default 1."]),
+    "url": nullable(string("open_url: absolute URL.")),
+    "seconds": nullable(["type": "number", "description": "wait: seconds, 0 to 60, default 1."]),
+  ])
+
+  static let target: JSONValue = object([
+    "description": string("What the element is and where, as a person would describe it (\"the compose button in the toolbar\")."),
+    "roleHint": nullable(string("Expected AX role, e.g. AXButton, AXTextArea, AXTextField, AXMenuItem.")),
+    "textHints": nullable(["type": "array", "items": ["type": "string"], "description": "Words likely in the element's title, description or value."]),
+  ])
+
+  static let step: JSONValue = object([
+    "id": string("Short unique id, e.g. s1, s2."),
+    "intent": string("What the step does, short, in the user's language. Shown to the user."),
+    "action": action,
+    "target": nullable(target),
+    "precondition": nullable(string("What must be visible before acting, as a yes/no statement about the screen; null if nothing to check.")),
+    "postcondition": string("How to tell from the screen that the step worked, as a yes/no statement."),
+    "risk": enumeration(Risk.allCases.map(\.rawValue), "irreversible for send, delete, pay, publish, submit; reversible for changes that can be undone; none otherwise."),
+  ])
+
+  static let plan: JSONValue = object([
+    "goal": string("The user's goal in one sentence, in the user's language."),
+    "steps": ["type": "array", "items": step, "description": "The steps in order."],
+  ])
+
+  static let patch: JSONValue = object([
+    "decision": enumeration(["patch", "ask", "abort"], "patch: replace the rest of the plan. ask: ask the user a question. abort: stop."),
+    "fromStepId": nullable(string("patch: id of the first step to replace (usually the current step).")),
+    "steps": nullable(["type": "array", "items": step, "description": "patch: the new steps from fromStepId on."]),
+    "question": nullable(string("ask: the question for the user, in the user's language.")),
+    "reason": nullable(string("Why, in one sentence, in the user's language.")),
+  ])
+
+  static func tool(name: String, description: String, schema: JSONValue) -> JSONValue {
+    ["name": .string(name), "description": .string(description), "input_schema": schema, "strict": true]
+  }
+
+  static let planToolDefinition = tool(
+    name: planTool,
+    description: "Submit the plan that carries out the user's request on this Mac. Call exactly once.",
+    schema: plan)
+
+  static let repairToolDefinition = tool(
+    name: repairTool,
+    description: "Submit how to continue after the current step failed: a replacement for the rest of the plan, a question for the user, or abort. Call exactly once.",
+    schema: patch)
+
+  // MARK: Prompts
+
+  static let system = """
+    You plan actions for Reflex, an assistant that operates the user's Mac through the \
+    accessibility API. A fast vision model carries out each step: it picks the target element \
+    from a list of on-screen elements using your target description and checks your pre- and \
+    postconditions against a screenshot. Write descriptions and conditions so that someone who \
+    only sees the screen can judge them.
+
+    Rules:
+    - Prefer keyboard shortcuts and menu paths when they are reliable; use press only for \
+    elements that need it.
+    - open_app comes first when the task needs an app that is not frontmost.
+    - press, type and set_value always need a target. type inserts into the focused or targeted \
+    field; do not click a field just to focus it when type can target it.
+    - Mark every step that sends, deletes, pays, publishes or submits as irreversible.
+    - Keep plans short. Do not invent facts the user did not give; leave a step out rather than \
+    guess its content.
+    - Write intent, goal, question and reason in the user's language.
+    - Answer only by calling the tool you are given.
+    """
+
+  static func contextLines(_ context: ReasoningContext, maxElements: Int = 120) -> [String] {
+    var lines: [String] = []
+    lines.append("Locale: \(context.locale)")
+    lines.append("Now: \(ISO8601DateFormatter().string(from: context.now))")
+    if let app = context.frontmostApp { lines.append("Frontmost app: \(app)") }
+    if let title = context.windowTitle { lines.append("Window: \(title)") }
+    if !context.runningApps.isEmpty { lines.append("Running apps: \(context.runningApps.joined(separator: ", "))") }
+    if !context.visibleElements.isEmpty {
+      lines.append("Visible elements:")
+      lines += context.visibleElements.prefix(maxElements).map { "- \($0)" }
+      if context.visibleElements.count > maxElements {
+        lines.append("- … \(context.visibleElements.count - maxElements) more")
+      }
+    }
+    if context.screenshot != nil { lines.append("A screenshot of the frontmost window is attached.") }
+    return lines
+  }
+
+  static func planPrompt(request: String, context: ReasoningContext) -> String {
+    (["User request: \(request)", ""] + contextLines(context) + ["", "Call \(planTool) with the plan."])
+      .joined(separator: "\n")
+  }
+
+  static func repairPrompt(_ r: RepairRequest) -> String {
+    let encoder = JSONEncoder()
+    encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
+    let planJSON = (try? encoder.encode(r.plan)).map { String(decoding: $0, as: UTF8.self) } ?? "{}"
+    var lines = [
+      "User request: \(r.userRequest)",
+      "Current plan: \(planJSON)",
+      "Current step: \(r.currentStepId)",
+      "Steps done: \(r.completedStepIds.isEmpty ? "none" : r.completedStepIds.joined(separator: ", "))",
+      "Why it stopped: \(r.reason.rawValue)",
+    ]
+    if !r.decisionSummary.isEmpty {
+      lines.append("What the fast model saw:")
+      lines += r.decisionSummary.map { "- \($0)" }
+    }
+    lines.append("")
+    lines += contextLines(r.context)
+    lines += ["", "Call \(repairTool). Patch from the current step unless an earlier step must be redone."]
+    return lines.joined(separator: "\n")
+  }
+}

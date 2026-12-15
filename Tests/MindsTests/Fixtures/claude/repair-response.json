@@ -1,0 +1,30 @@
+{
+  "id": "msg_fixture_repair",
+  "type": "message",
+  "role": "assistant",
+  "model": "claude-opus-5-5",
+  "content": [
+    {
+      "type": "tool_use",
+      "id": "toolu_fixture_repair",
+      "name": "submit_repair",
+      "input": {
+        "decision": "patch",
+        "fromStepId": "s2",
+        "steps": [
+          {
+            "id": "s2", "intent": "Neue Notiz über das Menü anlegen",
+            "action": {"kind": "menu", "bundleId": null, "appName": null, "text": null, "value": null, "keys": null, "path": ["Ablage", "Neue Notiz"], "direction": null, "amount": null, "url": null, "seconds": null},
+            "target": null, "precondition": null,
+            "postcondition": "Eine leere Notiz ist geöffnet.", "risk": "reversible"
+          }
+        ],
+        "question": null,
+        "reason": "Der Kurzbefehl hat keine Notiz angelegt."
+      }
+    }
+  ],
+  "stop_reason": "tool_use",
+  "stop_details": null,
+  "usage": {"input_tokens": 1500, "output_tokens": 160}
+}

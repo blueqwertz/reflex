@@ -1,0 +1,10 @@
+{
+  "id": "msg_fixture_text",
+  "type": "message",
+  "role": "assistant",
+  "model": "claude-sonnet-5-5",
+  "content": [{"type": "text", "text": "Ich lege die Notiz an."}],
+  "stop_reason": "end_turn",
+  "stop_details": null,
+  "usage": {"input_tokens": 1100, "output_tokens": 12}
+}
