@@ -132,6 +132,10 @@ enum ClaudePlanSchema {
     - Prefer keyboard shortcuts and menu paths when they are reliable; use press only for \
     elements that need it.
     - open_app comes first when the task needs an app that is not frontmost.
+    - open_app alone is the whole plan only when the user just wants the app. When the request \
+    names something inside the app (a tab, window, note, document, chat, folder), act on it too: \
+    "Obsidian Tab öffnen" means open a new tab in Obsidian, not only bring Obsidian forward. \
+    Read past typos in app names.
     - press, type and set_value always need a target. type inserts into the focused or targeted \
     field; do not click a field just to focus it when type can target it.
     - Mark every step that sends, deletes, pays, publishes or submits as irreversible.
