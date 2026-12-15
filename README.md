@@ -7,7 +7,7 @@
 ![Platform](https://img.shields.io/badge/platform-macOS%2026%2B-black?logo=apple)
 ![Swift](https://img.shields.io/badge/Swift-6.2-F05138?logo=swift&logoColor=white)
 ![UI](https://img.shields.io/badge/UI-SwiftUI-0A84FF)
-![Status](https://img.shields.io/badge/status-Konzept%20%2F%20M0%20ausstehend-lightgrey)
+![Status](https://img.shields.io/badge/status-Code%20(VPS)%20fertig%20%2F%20Mac--Test%20ausstehend-yellow)
 
 </div>
 
@@ -110,4 +110,4 @@ Die vollständige Spezifikation (Architektur, Jev-API, Plan-Schema, Eskalationsr
 
 ---
 
-<div align="center"><sub>Status: Konzeptphase. Es gibt noch keinen Code.</sub></div>
+<div align="center"><sub>Status: Alle VPS-Schritte (Phasen 1–6) sind gebaut und auf Linux getestet, soweit Linux das kann. Der Build auf macOS und alle Tests am Mac stehen aus.</sub></div>

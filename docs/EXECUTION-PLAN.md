@@ -21,8 +21,8 @@
 
 ## Phase 1: Treiber übernehmen (deckt M2 zum großen Teil ab)
 
-- [ ] **1.1 `[vps]` Vendoring Atd-Treiber.** Nach `Vendor/AtdDriver/` kopieren: `Sources/AIComputerDriverKit/`, `Sources/AIComputerDriver/`, `Sources/AtdComputerDriverCLI/` (umbenannt `ReflexDriverCLI`). Eigenes `Package.swift` (Produkte `AIComputerDriverKit`, `AIComputerDriver`, Executable `reflex-driver`; `swiftSettings` wie bei Atd: Treiber `nonisolated`). `UPSTREAM.md` mit Commit `c35e749e` und leerer Patch-Liste. MIT-Text in `THIRD_PARTY_NOTICES.md`.
-- [ ] **1.2 `[vps]` Mini-CLI `reflex-driverctl`.** Startet `reflex-driver`, schickt `hello` → `probe` → `snapshot(app)` und druckt die Elemente als Tabelle; `perform` mit `--press <index>`, `--type <text>`, `--menu "Ablage>Neu"`.
+- [x] (8d1c8a1) **1.1 `[vps]` Vendoring Atd-Treiber.** Nach `Vendor/AtdDriver/` kopieren: `Sources/AIComputerDriverKit/`, `Sources/AIComputerDriver/`, `Sources/AtdComputerDriverCLI/` (umbenannt `ReflexDriverCLI`). Eigenes `Package.swift` (Produkte `AIComputerDriverKit`, `AIComputerDriver`, Executable `reflex-driver`; `swiftSettings` wie bei Atd: Treiber `nonisolated`). `UPSTREAM.md` mit Commit `c35e749e` und leerer Patch-Liste. MIT-Text in `THIRD_PARTY_NOTICES.md`.
+- [x] (5df909b) **1.2 `[vps]` Mini-CLI `reflex-driverctl`.** Startet `reflex-driver`, schickt `hello` → `probe` → `snapshot(app)` und druckt die Elemente als Tabelle; `perform` mit `--press <index>`, `--type <text>`, `--menu "Ablage>Neu"`.
 - [ ] **1.3 `[mac]` Bauen und testen.** `swift build -c release` in `Vendor/AtdDriver`, dann mit `reflex-driverctl`: Snapshot von Finder, Notizen, TextEdit; in Notizen „Neue Notiz“ drücken; in TextEdit Text einfügen; Menüpfad auslösen. Fähigkeiten aus `probe` notieren.
   - **Abnahme:** Die drei Apps liefern Elemente mit Rolle, Label und Frame; press, Text und Menü wirken sichtbar.
   - Hinweis: Das Terminal braucht dafür selbst die Berechtigung „Bedienungshilfen“.
@@ -30,46 +30,46 @@
 
 ## Phase 2: Gerüst, Cursor, Eingabe (M0 + M1)
 
-- [ ] **2.1 `[vps]` Paket-Gerüst.** `Package.swift` (Swift 6.2, macOS 26) mit den Targets `ReflexCore`, `Perception`, `Actuation`, `DriverHost`, `Minds`, `OverlayUI`, `InputUI`; `project.yml` (XcodeGen) mit dünnem App-Target `Reflex` (`LSUIElement`, keine Sandbox, Hardened Runtime) und eingebettetem Tool-Target `reflex-driver` in `Contents/MacOS`, nach Vorlage `references/Atd/apps/macos/project.yml`. `os.Logger` mit Subsystem `at.reflex`.
-- [ ] **2.2 `[vps]` Schnittstellen (§11).** In `ReflexCore`: `SpeechToText`, `DecisionModel`, `ReasoningModel`, dazu die Modelle `Plan`, `Step`, `Action`, `Question`, `Answers`, `Transcript`, `ModelSettings` (Anbieter, Modell-ID, Endpunkt, Schwellen pro Modell).
-- [ ] **2.3 `[vps]` `DriverHost`.** `DriverClient` + `DriverProcess` aus Atd adaptieren (`AICore`-Bezüge ersetzen), als `Actor`. Neustart nach Absturz, Timeouts.
-- [ ] **2.4 `[vps]` Vendoring Cursor.** Nach `Vendor/OCUCursor/`: `SoftwareCursorOverlay.swift`, `CursorMotionModel.swift`, `SoftwareCursorGlyphRenderer.swift`, `CursorWindowAnchor.swift` + `MouseButtonKind`. Patches: Konfiguration statt `OPEN_COMPUTER_USE_*`, nötige Typen `public`. `UPSTREAM.md` mit Commit `9cd68cd`.
-- [ ] **2.5 `[vps]` Onboarding.** Fenster, das Bedienungshilfen, Bildschirmaufnahme und Mikrofon prüft und die passenden Einstellungsseiten öffnet (Vorlagen: OCU `PermissionOnboardingApp.swift`, Atd `PermissionGuide/`).
-- [ ] **2.6 `[vps]` Eingabe-Panel + Hotkeys.** `NSPanel` (nicht aktivierend, alle Spaces, über Vollbild), ⌥Space über KeyboardShortcuts, Kill-Switch ⌃⌥⎋, rechte ⌥ halten per `flagsChanged`-Monitor.
-- [ ] **2.7 `[vps]` Status-Pille.** SwiftUI in eigenem `NSPanel` oben mittig: Statuspunkt (Farben laut §7), Text „Tätigkeit · Ziel“, Stop-Button, Bestätigen/Abbrechen-Zustand. Eigene Fenster für Screenshots markieren (Ausschluss in §8.3).
+- [x] (c8e35dd) **2.1 `[vps]` Paket-Gerüst.** `Package.swift` (Swift 6.2, macOS 26) mit den Targets `ReflexCore`, `Perception`, `Actuation`, `DriverHost`, `Minds`, `OverlayUI`, `InputUI`; `project.yml` (XcodeGen) mit dünnem App-Target `Reflex` (`LSUIElement`, keine Sandbox, Hardened Runtime) und eingebettetem Tool-Target `reflex-driver` in `Contents/MacOS`, nach Vorlage `references/Atd/apps/macos/project.yml`. `os.Logger` mit Subsystem `at.reflex`.
+- [x] (7130e20) **2.2 `[vps]` Schnittstellen (§11).** In `ReflexCore`: `SpeechToText`, `DecisionModel`, `ReasoningModel`, dazu die Modelle `Plan`, `Step`, `Action`, `Question`, `Answers`, `Transcript`, `ModelSettings` (Anbieter, Modell-ID, Endpunkt, Schwellen pro Modell).
+- [x] (d1f5e02) **2.3 `[vps]` `DriverHost`.** `DriverClient` + `DriverProcess` aus Atd adaptieren (`AICore`-Bezüge ersetzen), als `Actor`. Neustart nach Absturz, Timeouts.
+- [x] (dfc19c5) **2.4 `[vps]` Vendoring Cursor.** Nach `Vendor/OCUCursor/`: `SoftwareCursorOverlay.swift`, `CursorMotionModel.swift`, `SoftwareCursorGlyphRenderer.swift`, `CursorWindowAnchor.swift` + `MouseButtonKind`. Patches: Konfiguration statt `OPEN_COMPUTER_USE_*`, nötige Typen `public`. `UPSTREAM.md` mit Commit `9cd68cd`.
+- [x] (42df74a) **2.5 `[vps]` Onboarding.** Fenster, das Bedienungshilfen, Bildschirmaufnahme und Mikrofon prüft und die passenden Einstellungsseiten öffnet (Vorlagen: OCU `PermissionOnboardingApp.swift`, Atd `PermissionGuide/`).
+- [x] (840888b) **2.6 `[vps]` Eingabe-Panel + Hotkeys.** `NSPanel` (nicht aktivierend, alle Spaces, über Vollbild), ⌥Space über KeyboardShortcuts, Kill-Switch ⌃⌥⎋, rechte ⌥ halten per `flagsChanged`-Monitor.
+- [x] (aa65a31) **2.7 `[vps]` Status-Pille.** SwiftUI in eigenem `NSPanel` oben mittig: Statuspunkt (Farben laut §7), Text „Tätigkeit · Ziel“, Stop-Button, Bestätigen/Abbrechen-Zustand. Eigene Fenster für Screenshots markieren (Ausschluss in §8.3).
 - [ ] **2.8 `[mac]` Bauen + Rechte prüfen.** `xcodegen && xcodebuild`, App starten, Onboarding durchklicken, neu bauen, prüfen, dass die Rechte bleiben.
   - **Abnahme M0:** App ohne Dock-Icon, Berechtigungen überleben einen Rebuild.
 - [ ] **2.9 `[mensch]` Sichtprüfung M1.** Hotkey öffnet Panel; Debug-Menü „Cursor-Demo“ fliegt zu einer Koordinate; Pille zeigt Demo-Zustände; Stop und ⌃⌥⎋ brechen ab.
 
 ## Phase 3: Sprache (Teil von M1)
 
-- [ ] **3.1 `[vps]` FluidAudio einbinden** (SPM, Version festpinnen). Adapter `CohereSpeechToText` (Nano, `q8`, Sprache aus Einstellungen, Modus `clean`) und `AppleSpeechToText` (SpeechAnalyzer) hinter `SpeechToText`.
-- [ ] **3.2 `[vps]` `LiveTranscriber`.** Port von `references/cohere-transcribe-ui/server.py` (`LiveSession`) mit Silero-VAD aus FluidAudio: Zwischenstand alle 0,3 s, Festschreiben nach 1 s Pause, Teilung bei 20 s, Loslassen = sofort festschreiben. Parameter in den Einstellungen.
-- [ ] **3.3 `[vps]` Mikrofon.** `AVAudioEngine` mit Voice-Processing (Echo-Unterdrückung), 16 kHz mono.
+- [x] (8cfd42b) **3.1 `[vps]` FluidAudio einbinden** (SPM, Version festpinnen). Adapter `CohereSpeechToText` (Nano, `q8`, Sprache aus Einstellungen, Modus `clean`) und `AppleSpeechToText` (SpeechAnalyzer) hinter `SpeechToText`.
+- [x] (a0ebb3d) **3.2 `[vps]` `LiveTranscriber`.** Port von `references/cohere-transcribe-ui/server.py` (`LiveSession`) mit Silero-VAD aus FluidAudio: Zwischenstand alle 0,3 s, Festschreiben nach 1 s Pause, Teilung bei 20 s, Loslassen = sofort festschreiben. Parameter in den Einstellungen.
+- [x] (c26419a) **3.3 `[vps]` Mikrofon.** `AVAudioEngine` mit Voice-Processing (Echo-Unterdrückung), 16 kHz mono.
 - [ ] **3.4 `[mac]` Messen.** Zuerst `swift run -c release fluidaudiocli cohere-transcribe test.wav --model 2.0-nano …` in `references/FluidAudio`, dann in der App: Zeit pro Zwischenstand, Zeit bis zum festen Text, Speicher.
   - **Abnahme:** Zwischenstand < 300 ms; deutscher Satz von 3 s wird richtig erkannt.
 - [ ] **3.5 `[mensch]` Gefühlsprüfung.** Fühlt es sich an wie die Spracheingabe der Claude-App? Notizen in `docs/VOICE.md`.
 
 ## Phase 4: System 1 (M3)
 
-- [ ] **4.1 `[vps]` `CandidateBuilder`.** `DriverElement[]` → ≤ 255 Kandidaten (Regel aus agent-desktop `INTERACTIVE_ROLES` + Primäraktion), Labels `e17 → "AXButton 'Neue Notiz' · Toolbar · x=812,y=44"`, eigene PID raus.
-- [ ] **4.2 `[vps]` `JevDecisionModel`.** Adapter auf `DecisionModel`: ein gebündelter Request, Fragetypen `choice`/`score`/`noul`/`box`, Bilder (Header `TypeSafe-Danger-Zone-Images`), Box-Koordinaten zurückrechnen. Unit-Tests gegen aufgezeichnete Antworten.
-- [ ] **4.3 `[vps]` `ScreenCaptureService`.** SCK, eigene Fenster ausschließen, auf ≤ 1568 px skalieren, Skalierung merken.
-- [ ] **4.4 `[vps]` Orchestrator (ohne System 2).** State Machine aus §6.3 mit handgeschriebenem Plan; `ActionMapper` Plan-Aktion → `DriverPrimitive`; DecisionLog (JSONL, inkl. Modell-ID).
+- [x] (d4e8f21) **4.1 `[vps]` `CandidateBuilder`.** `DriverElement[]` → ≤ 255 Kandidaten (Regel aus agent-desktop `INTERACTIVE_ROLES` + Primäraktion), Labels `e17 → "AXButton 'Neue Notiz' · Toolbar · x=812,y=44"`, eigene PID raus.
+- [x] (675ddee) **4.2 `[vps]` `JevDecisionModel`.** Adapter auf `DecisionModel`: ein gebündelter Request, Fragetypen `choice`/`score`/`noul`/`box`, Bilder (Header `TypeSafe-Danger-Zone-Images`), Box-Koordinaten zurückrechnen. Unit-Tests gegen aufgezeichnete Antworten.
+- [x] (17979fd) **4.3 `[vps]` `ScreenCaptureService`.** SCK, eigene Fenster ausschließen, auf ≤ 1568 px skalieren, Skalierung merken.
+- [x] (b902b0c) **4.4 `[vps]` Orchestrator (ohne System 2).** State Machine aus §6.3 mit handgeschriebenem Plan; `ActionMapper` Plan-Aktion → `DriverPrimitive`; DecisionLog (JSONL, inkl. Modell-ID).
 - [ ] **4.5 `[mac]` Notizen-Aufgabe mit festem Plan.**
   - **Abnahme M3:** läuft durch; Latenz pro Jev-Call im Log.
 
 ## Phase 5: System 2 (M4)
 
-- [ ] **5.1 `[vps]` `ClaudeReasoningModel`.** `plan()`/`repair()` mit festem JSON-Schema per Tool-Use, Validierung + ein Retry. Modell-ID aus den Einstellungen.
-- [ ] **5.2 `[vps]` Eskalationsregeln §6.4** (Schwellen pro Modell), Bestätigung riskanter Schritte in der Pille.
+- [x] (c2efdf9) **5.1 `[vps]` `ClaudeReasoningModel`.** `plan()`/`repair()` mit festem JSON-Schema per Tool-Use, Validierung + ein Retry. Modell-ID aus den Einstellungen.
+- [x] (d8218f5) **5.2 `[vps]` Eskalationsregeln §6.4** (Schwellen pro Modell), Bestätigung riskanter Schritte in der Pille.
 - [ ] **5.3 `[mac]` Benchmark-Aufgaben 1–8 (§10).**
   - **Abnahme M4:** Erfolg, Dauer, Anzahl der Jev- und Claude-Calls und Eskalationsgründe pro Aufgabe in `docs/BENCHMARKS.md`.
 
 ## Phase 6: Feinschliff (M5)
 
-- [ ] **6.1 `[vps]`** Einstellungen (Modelle pro Rolle, Hotkeys, Schwellen, App-Sperrliste), Verlauf.
-- [ ] **6.2 `[vps]`** Replay-Tool: DecisionLog gegen ein anderes `DecisionModel` laufen lassen.
+- [x] (cf132a0) **6.1 `[vps]`** Einstellungen (Modelle pro Rolle, Hotkeys, Schwellen, App-Sperrliste), Verlauf.
+- [x] (28fcb50) **6.2 `[vps]`** Replay-Tool: DecisionLog gegen ein anderes `DecisionModel` laufen lassen.
 - [ ] **6.3 `[mac]`** Abschlusstest, Testanleitung für Menschen.
 
 ## Arbeitsweise
