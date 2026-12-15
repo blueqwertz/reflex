@@ -96,6 +96,8 @@ public actor Orchestrator {
   /// repairs (saved only when the task succeeds).
   private var noteRequests: [String] = []
   private var lessons: [String] = []
+  /// Texts written by `generate` steps, by name; later steps use them as `{{name}}`.
+  private var generated: [String: String] = [:]
   /// Context captured when the panel opened (Phase 7), used if still fresh and the same app is
   /// in front.
   private var prefetched: (context: ReasoningContext, at: ContinuousClock.Instant, pid: Int?)?
@@ -236,6 +238,7 @@ public actor Orchestrator {
     lastDecisionSummary = []
     noteRequests = []
     lessons = []
+    generated = [:]
   }
 
   private func execute(plan initial: Plan, request: String, started: ContinuousClock.Instant) async -> TaskResult {
@@ -254,7 +257,12 @@ public actor Orchestrator {
         guard executed <= settings.maxStepsPerTask else {
           return await finish(.failed("too many steps"), started: started, plan: plan)
         }
-        let step = plan.steps[index]
+        let step: Step
+        do {
+          step = try fillingGenerated(plan.steps[index])
+        } catch {
+          return await finish(.failed(String(describing: error)), started: started, plan: plan)
+        }
         switch try await runStep(step) {
         case .done:
           completed.append(step.id)
@@ -363,9 +371,81 @@ public actor Orchestrator {
       return .done
     case .openApp, .openURL:
       return try await runSystemStep(step)
+    case .generate:
+      return try await runGenerateStep(step)
+    case .show:
+      await deps.presenter.showAnswer(step.action.text ?? "")
+      return .done
     default:
       return try await runUIStep(step)
     }
+  }
+
+  // MARK: - Generated text
+
+  struct MissingGeneratedText: Error, CustomStringConvertible {
+    let name: String
+    var description: String { "no generated text named \(name)" }
+  }
+
+  /// Replaces `{{name}}` in a step's text and value with what a `generate` step wrote.
+  func fillingGenerated(_ step: Step) throws -> Step {
+    guard step.action.kind != .generate else { return step }
+    var step = step
+    step.action.text = try fill(step.action.text)
+    step.action.value = try fill(step.action.value)
+    return step
+  }
+
+  private func fill(_ text: String?) throws -> String? {
+    guard var text, text.contains("{{") else { return text }
+    while let open = text.range(of: "{{"), let close = text.range(of: "}}", range: open.upperBound..<text.endIndex) {
+      let name = text[open.upperBound..<close.lowerBound].trimmingCharacters(in: .whitespaces)
+      guard let value = generated[name] else { throw MissingGeneratedText(name: name) }
+      text.replaceSubrange(open.lowerBound..<close.upperBound, with: value)
+    }
+    return text
+  }
+
+  /// A `generate` step: reads the window's text (and a screenshot when allowed) and lets the
+  /// reasoning model write what the step asks for. Nothing on screen changes, so no post-check.
+  private func runGenerateStep(_ step: Step) async throws -> StepResult {
+    guard let model = deps.reasoning ?? deps.planner else { return .failed("no model to write text") }
+    await deps.presenter.update(
+      AgentStatus(phase: .acting, activity: text.activity(for: step.action), target: step.intent, mind: .system2))
+    guard let app = await activeApp() else { return .failed(text.noApp) }
+    let observation = try await deps.perceiver.observe(app, includeScreenshot: canUseImages)
+    if observation.blocked { return .failed(text.blocked(app)) }
+    let request = GenerationRequest(
+      instruction: step.action.text ?? "", userRequest: stats.request, app: app.displayName,
+      windowTitle: observation.windowTitle, content: Self.readableText(observation.snapshot),
+      screenshot: observation.screenshot?.image, locale: settings.language)
+    let written = try await timedReasoning(phase: "generate", model: model) {
+      try await model.generate(request)
+    }
+    let name = (step.action.value ?? "text").trimmingCharacters(in: .whitespaces)
+    generated[name] = written.trimmingCharacters(in: .whitespacesAndNewlines)
+    await logEntry(.reasoning, stepId: step.id, reason: "generated", detail: "\(name): \(written.count) characters")
+    return .done
+  }
+
+  /// The window's text in reading order: labels and values, consecutive repeats dropped, at most
+  /// `limit` characters.
+  static func readableText(_ snapshot: DriverSnapshotResult?, limit: Int = 24_000) -> [String] {
+    guard let snapshot else { return [] }
+    var lines: [String] = []
+    var total = 0
+    for element in snapshot.elements {
+      for raw in [element.label, element.value] {
+        guard let raw else { continue }
+        let line = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard line.count > 1, line != lines.last else { continue }
+        total += line.count
+        guard total <= limit else { return lines }
+        lines.append(line)
+      }
+    }
+    return lines
   }
 
   /// open_app / open_url: no grounding; act, then verify.

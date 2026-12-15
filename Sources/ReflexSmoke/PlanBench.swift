@@ -342,6 +342,20 @@ extension PlanBench {
         keys(p, "cmd+w") || has(p, { ($0.target?.description ?? "").localizedCaseInsensitiveContains("schließen") }) ? nil : "no close"
       },
       BenchFixture(
+        id: "summary", request: "öffne orf.at und fasse mir die erste Story zusammen",
+        context: ctx("Finder", "Schreibtisch", finder, running: ["Google Chrome"])
+      ) { p in
+        guard let g = p.steps.firstIndex(where: { $0.action.kind == .generate }) else { return "no generate" }
+        return p.steps[g...].contains { $0.action.kind == .show && ($0.action.text ?? "").contains("{{") } ? nil : "no show of the result"
+      },
+      BenchFixture(
+        id: "summary-chat", request: "Fasse den Artikel zusammen und schreib das Lion auf WhatsApp, aber nicht senden",
+        context: ctx("Google Chrome", "Fahrplan: Österreich will wieder Strom exportieren - news.ORF.at", [], running: ["Google Chrome", "WhatsApp"])
+      ) { p in
+        guard let g = p.steps.firstIndex(where: { $0.action.kind == .generate }) else { return "no generate" }
+        return p.steps[g...].contains { $0.action.kind == .type && ($0.action.text ?? "").contains("{{") } ? nil : "generated text never typed"
+      },
+      BenchFixture(
         id: "safari", request: "Öffne apple.com in Safari",
         context: ctx("Finder", "Schreibtisch", finder, running: ["Safari"])
       ) { p in

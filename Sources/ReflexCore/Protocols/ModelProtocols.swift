@@ -148,14 +148,48 @@ public struct RepairRequest: Sendable, Equatable {
   }
 }
 
+/// A `generate` step: write text from what is on screen (summary, translation, reply draft).
+public struct GenerationRequest: Sendable, Equatable {
+  /// What to write ("Fasse den Artikel in drei Sätzen zusammen").
+  public var instruction: String
+  /// The user's whole request, for tone and purpose.
+  public var userRequest: String
+  public var app: String?
+  public var windowTitle: String?
+  /// Text read from the window (labels and values of its elements), in order.
+  public var content: [String]
+  public var screenshot: ImageAsset?
+  public var locale: String
+
+  public init(
+    instruction: String, userRequest: String, app: String? = nil, windowTitle: String? = nil,
+    content: [String] = [], screenshot: ImageAsset? = nil, locale: String = "de"
+  ) {
+    self.instruction = instruction
+    self.userRequest = userRequest
+    self.app = app
+    self.windowTitle = windowTitle
+    self.content = content
+    self.screenshot = screenshot
+    self.locale = locale
+  }
+}
+
+public enum GenerationError: Error, Equatable {
+  case unsupported
+}
+
 public protocol ReasoningModel: Sendable {
   var descriptor: ModelDescriptor { get }
   func plan(request: String, context: ReasoningContext) async throws -> Plan
   func repair(_ request: RepairRequest) async throws -> PlanPatch
+  /// Writes the text a `generate` step asks for. Returns only the text to insert.
+  func generate(_ request: GenerationRequest) async throws -> String
   /// Opens the connection ahead of the first call (panel opened, Phase 7). Best effort.
   func warmUp() async
 }
 
 extension ReasoningModel {
   public func warmUp() async {}
+  public func generate(_ request: GenerationRequest) async throws -> String { throw GenerationError.unsupported }
 }

@@ -17,6 +17,9 @@ public final class StatusPillModel {
   public var confirmPrompt: String?
   /// Button titles for the prompt; nil = Bestätigen / Abbrechen.
   public var confirmLabels: (yes: String, no: String)?
+  /// An answer to read (`show` step): the pill grows into a card with the text.
+  public var answer: String?
+  public var onCloseAnswer: @MainActor () -> Void = {}
   public var showMindBadge = true
   public var german = true
 
@@ -109,6 +112,14 @@ public final class StatusPillPanel: NSPanel {
   /// Wide enough for the longest pill (confirmation prompt with two buttons), tall enough for
   /// the shadow.
   static let size = NSSize(width: 680, height: 52)
+  /// While an answer card is shown: room for the card's text.
+  static let expandedSize = NSSize(width: 680, height: 460)
+
+  /// The window grows only while an answer is shown, so the transparent strip at the top of the
+  /// screen stays small otherwise.
+  public var expanded = false {
+    didSet { if expanded != oldValue { reposition() } }
+  }
 
   public override var canBecomeKey: Bool { false }
   public override var canBecomeMain: Bool { false }
@@ -118,7 +129,7 @@ public final class StatusPillPanel: NSPanel {
     let screen = NSScreen.screens.first { $0.frame.contains(NSEvent.mouseLocation) } ?? NSScreen.main
     guard let screen else { return }
     let visible = screen.visibleFrame
-    let size = Self.size
+    let size = expanded ? Self.expandedSize : Self.size
     let frame = NSRect(
       x: (visible.midX - size.width / 2).rounded(), y: visible.maxY - size.height - 4,
       width: size.width, height: size.height)
@@ -133,6 +144,29 @@ struct StatusPillView: View {
   private var line: String { model.line }
 
   var body: some View {
+    VStack(alignment: .leading, spacing: 0) {
+      header
+      if let answer = model.answer {
+        AnswerCard(text: answer, german: model.german, close: model.onCloseAnswer)
+          .transition(.opacity.combined(with: .move(edge: .top)))
+      }
+    }
+    .background(RoundedRectangle(cornerRadius: 20, style: .continuous).fill(Color.black.opacity(0.82)))
+    .overlay(RoundedRectangle(cornerRadius: 20, style: .continuous).strokeBorder(Color.white.opacity(0.12)))
+    .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
+    .fixedSize()
+    // One spring drives the width, the text swap, the buttons and the card together.
+    .animation(.spring(duration: 0.45, bounce: 0.18), value: line)
+    .animation(.spring(duration: 0.45, bounce: 0.18), value: model.dot)
+    .animation(.spring(duration: 0.45, bounce: 0.18), value: model.confirmPrompt != nil)
+    .animation(.spring(duration: 0.5, bounce: 0.15), value: model.answer)
+    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+    .padding(.top, 4)
+  }
+
+  /// The one-line pill: dot, status text, badge and buttons. A height-40 rounded rectangle with
+  /// radius 20 is a capsule, so the same shape grows into the answer card.
+  private var header: some View {
     HStack(spacing: 10) {
       PulsingDot(color: color(model.dot), pulsing: model.dot == .acting || model.dot == .thinking)
 
@@ -175,16 +209,6 @@ struct StatusPillView: View {
     .padding(.leading, 14)
     .padding(.trailing, 6)
     .frame(height: 40)
-    .background(Capsule().fill(Color.black.opacity(0.82)))
-    .overlay(Capsule().strokeBorder(Color.white.opacity(0.12)))
-    .clipShape(Capsule())
-    .fixedSize()
-    // One spring drives the width, the text swap and the buttons together.
-    .animation(.spring(duration: 0.45, bounce: 0.18), value: line)
-    .animation(.spring(duration: 0.45, bounce: 0.18), value: model.dot)
-    .animation(.spring(duration: 0.45, bounce: 0.18), value: model.confirmPrompt != nil)
-    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-    .padding(.top, 4)
   }
 
   private func color(_ dot: StatusDot) -> Color {
@@ -196,6 +220,49 @@ struct StatusPillView: View {
     case .done: .green
     case .idle: .gray
     }
+  }
+}
+
+/// The answer of a `show` step under the pill's line: scrolls when long, can be copied.
+private struct AnswerCard: View {
+  let text: String
+  let german: Bool
+  let close: @MainActor () -> Void
+  @State private var copied = false
+
+  var body: some View {
+    VStack(alignment: .leading, spacing: 10) {
+      ScrollView(.vertical) {
+        Text(text)
+          .font(.system(size: 13))
+          .foregroundStyle(.white.opacity(0.92))
+          .lineSpacing(3)
+          .frame(maxWidth: .infinity, alignment: .leading)
+          .fixedSize(horizontal: false, vertical: true)
+      }
+      .scrollBounceBehavior(.basedOnSize)
+      .frame(maxHeight: 340)
+      .fixedSize(horizontal: false, vertical: true)
+      HStack(spacing: 6) {
+        Spacer()
+        Button {
+          NSPasteboard.general.clearContents()
+          NSPasteboard.general.setString(text, forType: .string)
+          copied = true
+        } label: {
+          Label(copied ? (german ? "Kopiert" : "Copied") : (german ? "Kopieren" : "Copy"),
+                systemImage: copied ? "checkmark" : "doc.on.doc")
+            .contentTransition(.symbolEffect(.replace))
+        }
+        .buttonStyle(PillButtonStyle(prominent: false))
+        Button(german ? "Schließen" : "Close") { close() }
+          .buttonStyle(PillButtonStyle(prominent: true))
+      }
+    }
+    .padding(.horizontal, 14)
+    .padding(.bottom, 10)
+    .frame(width: 520, alignment: .leading)
+    .animation(.smooth(duration: 0.25), value: copied)
   }
 }
 

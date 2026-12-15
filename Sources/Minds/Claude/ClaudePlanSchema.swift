@@ -33,12 +33,12 @@ enum ClaudePlanSchema {
   static let action: JSONValue = object([
     "kind": enumeration(
       ActionKind.allCases.map(\.rawValue),
-      "open_app: launch/activate an app. press: click the target element. type: insert text into the target. set_value: replace the target's value. key: a keyboard chord. scroll: scroll the window. menu: choose a menu bar item. open_url: open a URL. wait: wait for the UI."
+      "open_app: launch/activate an app. press: click the target element. type: insert text into the target. set_value: replace the target's value. key: a keyboard chord. scroll: scroll the window. menu: choose a menu bar item. open_url: open a URL. wait: wait for the UI. generate: let an AI model write text from what is on screen now (summarize, translate, draft a reply, extract); the result is used by later steps as {{value}}. show: show text to the user in Reflex's status pill, for answers they want to read."
     ),
     "bundleId": nullable(string("open_app: bundle identifier, e.g. com.apple.Notes.")),
     "appName": nullable(string("open_app: display name when the bundle id is unknown.")),
-    "text": nullable(string("type: the text to insert; \\n starts a new line.")),
-    "value": nullable(string("set_value: the new value.")),
+    "text": nullable(string("type: the text to insert; \\n starts a new line; may contain {{name}} of a generate step. generate: the instruction for the AI model, e.g. \"Fasse den Artikel in drei Sätzen zusammen\". show: the text to show, usually {{name}}.")),
+    "value": nullable(string("set_value: the new value, may contain {{name}}. generate: a short name for the result, e.g. summary.")),
     "keys": nullable(string("key: chord such as cmd+n, return, cmd+shift+s.")),
     "path": nullable(["type": "array", "items": ["type": "string"], "description": "menu: menu path from the menu bar, e.g. [\"Ablage\", \"Neue Notiz\"], in the app's UI language."]),
     "direction": nullable(enumeration(["up", "down", "left", "right"], "scroll: direction, default down.")),
@@ -154,6 +154,12 @@ enum ClaudePlanSchema {
     literally shown: the URL in the address bar, the window title, a field's text. One fact, no \
     "and"; no judgments such as "the start page" or "correctly". "Die Adressleiste zeigt orf.at", \
     not "Ein Tab mit orf.at ist offen und die ORF-Startseite ist sichtbar".
+    - When the task needs text that has to be written from content (summarize a page, \
+    translate, draft a reply, pull out data), add a generate step once that content is on \
+    screen, then type {{name}} where it goes. Never write such text yourself in the plan: you \
+    have not read the content. Text the user dictated word for word is typed directly.
+    - When the user wants to read something (a summary, an answer, a value) and names no place \
+    to put it, end with a show step that shows it, e.g. generate "summary", then show {{summary}}.
     - Mark every step that sends, deletes, pays, publishes or submits as irreversible.
     - Keep plans short. Do not invent facts the user did not give; leave a step out rather than \
     guess its content.
@@ -254,5 +260,39 @@ enum ClaudePlanSchema {
   static func cleanedText(_ input: JSONValue) throws -> String {
     struct Answer: Decodable { var text: String }
     return try input.decode(Answer.self).text
+  }
+
+  // MARK: Generation
+
+  static let generateTool = "submit_text"
+
+  static let generateToolDefinition = tool(
+    name: generateTool, description: "Submit the written text. Call exactly once.",
+    schema: object(["text": string("Only the text to insert, nothing before or after it.")]))
+
+  static let generateRules = """
+    You write text for Reflex, an assistant that operates the user's Mac. Reflex inserts your \
+    text into an app as it is (a chat, a note, a mail, a form).
+
+    Rules:
+    - Follow the instruction, using the window's content you are given and the screenshot. Do \
+    not invent facts that are not there.
+    - Write in the language of the user's request unless the instruction says otherwise.
+    - Plain text that fits where it goes: no markdown, no headings, no preface such as "Hier \
+    ist die Zusammenfassung", no quotes around it. Short unless asked otherwise.
+    """
+
+  static let generateSystem = generateRules + "\n- Answer only by calling the tool you are given."
+  static let generateJSONSystem = generateRules + "\n- Answer only with the JSON object the response schema describes."
+
+  static func generatePrompt(_ r: GenerationRequest) -> String {
+    var lines = ["Instruction: \(r.instruction)", "User request: \(r.userRequest)", "Locale: \(r.locale)"]
+    if let app = r.app { lines.append("App: \(app)") }
+    if let title = r.windowTitle { lines.append("Window: \(title)") }
+    lines.append("")
+    lines.append("Window content:")
+    lines += r.content.isEmpty ? ["(none readable)"] : r.content
+    if r.screenshot != nil { lines.append("\nA screenshot of the window is attached.") }
+    return lines.joined(separator: "\n")
   }
 }

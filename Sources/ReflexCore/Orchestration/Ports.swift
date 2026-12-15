@@ -211,8 +211,11 @@ public protocol AgentPresenter: Sendable {
   func pointAt(_ point: DriverPoint, click: Bool, windowId: Int?) async
   /// The repairs are used up: ask whether to keep trying ("Weiter versuchen" / "Aufhören").
   func offerToContinue(_ message: String) async -> Bool
+  /// Shows an answer to read (a `show` step): the pill grows into a card until it is closed.
+  func showAnswer(_ text: String) async
 }
 
 extension AgentPresenter {
+  public func showAnswer(_ text: String) async {}
   public func offerToContinue(_ message: String) async -> Bool { await confirm(message) }
 }

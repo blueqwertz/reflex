@@ -97,3 +97,35 @@ import Testing
     #expect(TranscriptCleanup.accept(original: original, cleaned: cleaned) == cleaned)
   }
 }
+
+/// generate writes text from the window with the reasoning model; later steps use {{name}}.
+@Suite struct GenerateStepTests {
+  @Test func generatedTextIsShownAndTyped() async throws {
+    let reasoning = FakeReasoning()
+    let decision = ScriptedDecision()
+    await decision.set(post: [(0.95, 0.0, "done")])
+    let h = Harness(decision: decision, reasoning: reasoning)
+    let plan = Plan(goal: "g", steps: [
+      Step(id: "g1", intent: "Zusammenfassen", action: Action(kind: .generate, text: "Fasse zusammen", value: "summary"), postcondition: "-"),
+      Step(id: "s1", intent: "Zeigen", action: Action(kind: .show, text: "{{summary}}"), postcondition: "-"),
+    ])
+    let result = await h.orchestrator.run(plan: plan, request: "Fasse die erste Story zusammen")
+    #expect(result.outcome == .succeeded)
+    #expect(await h.presenter.answers == ["Kurz: Österreich will wieder Strom exportieren."])
+    let request = try #require(await reasoning.generationRequests.first)
+    #expect(request.instruction == "Fasse zusammen")
+    #expect(request.userRequest == "Fasse die erste Story zusammen")
+  }
+
+  @Test func unknownPlaceholderFails() async throws {
+    let h = Harness(reasoning: FakeReasoning())
+    let plan = Plan(goal: "g", steps: [Step(id: "s1", intent: "Zeigen", action: Action(kind: .show, text: "{{nope}}"), postcondition: "-")])
+    let result = await h.orchestrator.run(plan: plan, request: "x")
+    #expect(result.outcome == .failed("no generated text named nope"))
+  }
+
+  @Test func generateNeedsInstructionAndName() {
+    #expect(throws: PlanValidationError.self) { try Action(kind: .generate, text: "x").validate() }
+    #expect(throws: PlanValidationError.self) { try Action(kind: .show).validate() }
+  }
+}

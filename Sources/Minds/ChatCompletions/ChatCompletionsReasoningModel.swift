@@ -268,3 +268,12 @@ extension ChatCompletionsReasoningModel: TranscriptCleaning {
       system: ClaudePlanSchema.cleanupJSONSystem, accept: ClaudePlanSchema.cleanedText)
   }
 }
+
+extension ChatCompletionsReasoningModel {
+  public func generate(_ request: GenerationRequest) async throws -> String {
+    try await complete(
+      schemaName: "text", schema: ClaudePlanSchema.cleanupSchema,
+      prompt: ClaudePlanSchema.generatePrompt(request), screenshot: request.screenshot,
+      system: ClaudePlanSchema.generateJSONSystem, accept: ClaudePlanSchema.cleanedText)
+  }
+}

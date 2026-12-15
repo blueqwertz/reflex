@@ -44,6 +44,8 @@ public struct StatusText: Sendable {
     case .menu: t("Wähle Menü", "Choosing menu")
     case .openURL: t("Öffne Link", "Opening link")
     case .wait: waiting
+    case .generate: t("Schreibe Text", "Writing text")
+    case .show: t("Zeige Antwort", "Showing answer")
     }
   }
 

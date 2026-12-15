@@ -27,6 +27,8 @@ public enum StateComposer {
     case .menu: "choose the menu item \((action.path ?? []).joined(separator: " > "))"
     case .openURL: "open the URL \(action.url ?? "")"
     case .wait: "wait"
+    case .generate: "write text: \(quoted(action.text ?? ""))"
+    case .show: "show the user: \(quoted(action.text ?? ""))"
     }
   }
 

@@ -83,12 +83,18 @@ public enum ActionKind: String, Codable, Sendable, Equatable, CaseIterable {
   case menu
   case openURL = "open_url"
   case wait
+  /// Write text with a language model from what is on screen (summarize, translate, draft);
+  /// `text` is the instruction, `value` the name later steps use as `{{name}}`.
+  case generate
+  /// Show `text` to the user in the status pill (an answer, a summary to read); may contain
+  /// `{{name}}`.
+  case show
 
   /// Whether the action is aimed at one element (and therefore needs grounding).
   public var needsElement: Bool {
     switch self {
     case .press, .type, .setValue: true
-    case .scroll, .openApp, .key, .menu, .openURL, .wait: false
+    case .scroll, .openApp, .key, .menu, .openURL, .wait, .generate, .show: false
     }
   }
 }
@@ -164,6 +170,11 @@ public struct Action: Codable, Sendable, Equatable {
     case .wait: if let seconds, !(0...60).contains(seconds) {
       throw .invalidValue(field: "seconds", value: String(seconds))
     }
+    case .generate:
+      try require(nonEmpty(text), "text")
+      try require(nonEmpty(value), "value")
+    case .show:
+      try require(nonEmpty(text), "text")
     }
   }
 

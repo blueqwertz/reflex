@@ -33,6 +33,7 @@ public final class OverlayPresenter: AgentPresenter {
       self?.onStop()
     }
     pillModel.onConfirm = { [weak self] ok in self?.answerConfirm(ok) }
+    pillModel.onCloseAnswer = { [weak self] in self?.hide() }
   }
 
   // MARK: AgentPresenter
@@ -40,6 +41,13 @@ public final class OverlayPresenter: AgentPresenter {
   public func update(_ status: AgentStatus) async {
     guard !halted else { return }
     show(status)
+  }
+
+  public func showAnswer(_ text: String) async {
+    guard !halted, !text.isEmpty else { return }
+    panel.expanded = true
+    pillModel.answer = text
+    present()
   }
 
   public func offerToContinue(_ message: String) async -> Bool {
@@ -92,7 +100,11 @@ public final class OverlayPresenter: AgentPresenter {
     pillModel.status = status
     present()
     let dot = StatusDot(status)
-    if dot.fadesOut {
+    if dot.fadesOut, pillModel.answer != nil {
+      // An answer stays until it is closed (or after two minutes).
+      scheduleHide(after: 120)
+      VirtualCursor.reset()
+    } else if dot.fadesOut {
       scheduleHide(after: 2)
       VirtualCursor.reset()
     } else if dot == .error {
@@ -119,11 +131,18 @@ public final class OverlayPresenter: AgentPresenter {
 
   public func resume() {
     halted = false
+    clearAnswer()
   }
 
   public func hide() {
     hideWork?.cancel()
     panel.orderOut(nil)
+    clearAnswer()
+  }
+
+  private func clearAnswer() {
+    pillModel.answer = nil
+    panel.expanded = false
   }
 
   private func answerConfirm(_ ok: Bool) {
@@ -143,7 +162,7 @@ public final class OverlayPresenter: AgentPresenter {
   private func scheduleHide(after seconds: TimeInterval) {
     hideWork?.cancel()
     let work = DispatchWorkItem { [weak self] in
-      MainActor.assumeIsolated { self?.panel.orderOut(nil) }
+      MainActor.assumeIsolated { self?.hide() }
     }
     hideWork = work
     DispatchQueue.main.asyncAfter(deadline: .now() + seconds, execute: work)

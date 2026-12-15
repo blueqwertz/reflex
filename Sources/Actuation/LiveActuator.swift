@@ -20,6 +20,7 @@ public actor LiveActuator: Actuator {
     case .openApp: return try await openApp(command.action)
     case .openURL: return try await openURL(command.action)
     case .wait: return ActionReport(route: "none", dispatched: false)
+    case .generate, .show: throw ActuationError.unsupported("\(command.action.kind.rawValue) runs in the orchestrator")
     default: return try await perform(command)
     }
   }

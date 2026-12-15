@@ -129,6 +129,8 @@ actor FakeReasoning: ReasoningModel {
   var patches: [PlanPatch]
   private(set) var repairRequests: [RepairRequest] = []
   private(set) var planContexts: [ReasoningContext] = []
+  private(set) var generationRequests: [GenerationRequest] = []
+  var generatedText = "Kurz: Österreich will wieder Strom exportieren."
 
   init(plan: Plan? = nil, patches: [PlanPatch] = [], modelId: String = "fake-claude") {
     descriptor = ModelDescriptor(role: .reasoning, provider: "fake", modelId: modelId)
@@ -140,6 +142,11 @@ actor FakeReasoning: ReasoningModel {
     planContexts.append(context)
     guard let planToReturn else { throw ProviderTestError.noPlan }
     return planToReturn
+  }
+
+  func generate(_ request: GenerationRequest) async throws -> String {
+    generationRequests.append(request)
+    return generatedText
   }
 
   func repair(_ request: RepairRequest) async throws -> PlanPatch {
@@ -155,6 +162,9 @@ actor RecordingPresenter: AgentPresenter {
   private(set) var statuses: [AgentStatus] = []
   private(set) var prompts: [String] = []
   private(set) var points: [(DriverPoint, Bool)] = []
+  private(set) var answers: [String] = []
+
+  func showAnswer(_ text: String) async { answers.append(text) }
   var confirmAnswer = true
 
   init(confirm: Bool = true) { confirmAnswer = confirm }

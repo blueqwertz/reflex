@@ -295,3 +295,12 @@ extension ClaudeReasoningModel: TranscriptCleaning {
       system: ClaudePlanSchema.cleanupSystem, accept: ClaudePlanSchema.cleanedText)
   }
 }
+
+extension ClaudeReasoningModel {
+  public func generate(_ request: GenerationRequest) async throws -> String {
+    try await callTool(
+      ClaudePlanSchema.generateToolDefinition, name: ClaudePlanSchema.generateTool,
+      content: Self.userContent(ClaudePlanSchema.generatePrompt(request), screenshot: request.screenshot),
+      system: ClaudePlanSchema.generateSystem, accept: ClaudePlanSchema.cleanedText)
+  }
+}
