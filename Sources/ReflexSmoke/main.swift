@@ -13,6 +13,7 @@ import ReflexCore
 
 let usage = """
   usage: reflex-smoke jev|claude [--settings FILE] [--image FILE] [--record DIR] [--difficult]
+         reflex-smoke planbench [--settings FILE] [--image FILE] [--variants a,b] [--reps N] [--only ids] [--out FILE] [--show]
   """
 
 func secrets() -> any SecretStore {
@@ -72,12 +73,12 @@ func smokeClaude(_ settings: ReflexSettings, image: ImageAsset?, difficult: Bool
 func main() async -> Int32 {
   let args: CLIArguments
   do {
-    args = try CLIArguments(Array(CommandLine.arguments.dropFirst()), valued: ["settings", "image", "record"])
+    args = try CLIArguments(Array(CommandLine.arguments.dropFirst()), valued: ["settings", "image", "record", "variants", "reps", "only", "out"])
   } catch {
     print("\(error)\n\(usage)")
     return 2
   }
-  guard let which = args.positionals.first, ["jev", "claude"].contains(which) else {
+  guard let which = args.positionals.first, ["jev", "claude", "planbench"].contains(which) else {
     print(usage)
     return 2
   }
@@ -88,6 +89,7 @@ func main() async -> Int32 {
     let image = try loadImage(args["image"])
     switch which {
     case "jev": try await smokeJev(settings, image: image, transport: transport)
+    case "planbench": try await PlanBench.run(settings, args: args, image: image)
     default: try await smokeClaude(settings, image: image, difficult: args.has("difficult"), transport: transport)
     }
     return 0
