@@ -40,6 +40,21 @@ final class VoiceInput {
           ReflexLog.logger("voice").warning("Silero unavailable, energy VAD instead: \(String(describing: error))")
           vad = EnergyVoiceActivityDetector()
         }
+        // The first pass loads the model onto the Neural Engine (~3 s); do it now, not on the
+        // first press.
+        let warm = ContinuousClock.now
+        _ = try? await speech.transcribe(
+          [Float](repeating: 0, count: 16_000),
+          options: TranscriptionOptions(language: settings.speechLanguage, mode: settings.speechMode))
+        ReflexLog.logger("voice").notice(
+          "speech warm-up: \(Int((ContinuousClock.now - warm) / .milliseconds(1)), privacy: .public) ms")
+        if let microphone = self?.microphone {
+          do {
+            try await Task.detached { try microphone.prepare() }.value
+          } catch {
+            ReflexLog.logger("voice").error("microphone prepare failed: \(String(describing: error))")
+          }
+        }
         self?.speech = speech
         self?.vad = vad
         ReflexLog.logger("voice").notice("speech ready: \(speech.descriptor.modelId, privacy: .public)")
