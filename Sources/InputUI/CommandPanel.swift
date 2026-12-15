@@ -18,10 +18,77 @@ public final class CommandPanelModel {
   /// Set by the panel when it is shown, so the text field takes focus.
   var focusToken = 0
 
+  /// A direct answer below the input (questions that need no action on the Mac).
+  public var answer: PanelAnswer?
+  /// Text revealed so far: the stream is typed out smoothly instead of jumping in by chunks.
+  public private(set) var shownCount = 0
+  private var revealTask: Task<Void, Never>?
+  private var lastSubmit: (text: String, at: Date)?
+
   public var onSubmit: @MainActor (String) -> Void = { _ in }
   public var onCancel: @MainActor () -> Void = {}
 
   public init() {}
+
+  /// The input no longer matches the answered question: the answer dims until the next submit.
+  var answerIsStale: Bool {
+    guard let answer else { return false }
+    return text.trimmingCharacters(in: .whitespacesAndNewlines) != answer.question
+  }
+
+  var shownAnswer: String {
+    guard let answer else { return "" }
+    return String(answer.text.prefix(shownCount))
+  }
+
+  // MARK: Direct answers
+
+  public func beginAnswer(question: String) {
+    revealTask?.cancel()
+    shownCount = 0
+    answer = PanelAnswer(question: question)
+  }
+
+  public func receiveAnswer(_ piece: String) {
+    guard answer != nil else { return }
+    if answer?.phase == .thinking { answer?.phase = .streaming }
+    answer?.text += piece
+    reveal()
+  }
+
+  public func finishAnswer() {
+    guard answer != nil else { return }
+    answer?.phase = .done
+    reveal()
+  }
+
+  public func failAnswer(_ message: String) {
+    guard answer != nil else { return }
+    answer?.phase = .failed(message)
+  }
+
+  public func clearAnswer() {
+    revealTask?.cancel()
+    revealTask = nil
+    answer = nil
+    shownCount = 0
+  }
+
+  /// Types the received text out at ~60 steps a second; a larger backlog reveals faster, so the
+  /// text never lags far behind the stream.
+  private func reveal() {
+    guard revealTask == nil else { return }
+    revealTask = Task { [weak self] in
+      while let self, !Task.isCancelled {
+        let total = self.answer?.text.count ?? 0
+        let backlog = total - self.shownCount
+        guard backlog > 0 else { break }
+        self.shownCount += max(1, backlog / 12)
+        try? await Task.sleep(for: .milliseconds(16))
+      }
+      self?.revealTask = nil
+    }
+  }
 
   /// Append committed speech to the typed text.
   public func appendCommitted(_ segment: String) {
@@ -41,6 +108,7 @@ public final class CommandPanelModel {
     isListening = false
     isRefining = false
     status = nil
+    clearAnswer()
   }
 
   /// While dictating (and while the transcript is being cleaned) the panel draws the text itself,
@@ -51,7 +119,24 @@ public final class CommandPanelModel {
     let request = (text + (provisional.isEmpty ? "" : " " + provisional))
       .trimmingCharacters(in: .whitespacesAndNewlines)
     guard !request.isEmpty else { return }
+    // Return can arrive twice (field submit and a newline in the vertical field): one submit.
+    if let last = lastSubmit, last.text == request, Date().timeIntervalSince(last.at) < 0.6 { return }
+    // The same question while its answer still streams: nothing new to ask.
+    if let answer, answer.question == request, answer.phase == .thinking || answer.phase == .streaming { return }
+    lastSubmit = (request, Date())
     onSubmit(request)
+  }
+}
+
+/// A direct answer in the command panel.
+public struct PanelAnswer: Equatable, Sendable {
+  public enum Phase: Equatable, Sendable { case thinking, streaming, done, failed(String) }
+  public var question: String
+  public var text = ""
+  public var phase = Phase.thinking
+
+  public init(question: String) {
+    self.question = question
   }
 }
 
@@ -63,12 +148,14 @@ public final class CommandPanel: NSPanel {
   public static let size = NSSize(width: 640, height: 56)
   /// The bar grows downward with more lines up to this height, then the text scrolls.
   public static let maxHeight: CGFloat = 56 + 4 * 25
+  /// The answer area below the input grows up to this height, then its text scrolls.
+  public static let answerMaxHeight: CGFloat = 360
   /// Room around the bar for its shadow.
   static let margin: CGFloat = 24
   /// The window keeps this size; the bar is drawn at its top and only the bar grows, so the
   /// top edge, the icon and the first line never move. The transparent rest lets clicks through.
   static var windowSize: NSSize {
-    NSSize(width: size.width + 2 * margin, height: maxHeight + 2 * margin)
+    NSSize(width: size.width + 2 * margin, height: maxHeight + answerMaxHeight + 2 * margin)
   }
   public let model: CommandPanelModel
 
@@ -159,6 +246,27 @@ struct CommandPanelView: View {
   }
 
   var body: some View {
+    // The input on top; a direct answer opens below it, so the bar grows downward the same way
+    // it grows with more lines of input.
+    VStack(spacing: 0) {
+      inputRow
+      if let answer = model.answer {
+        AnswerArea(answer: answer, shown: model.shownAnswer, stale: model.answerIsStale)
+          .transition(.opacity.combined(with: .move(edge: .top)))
+      }
+    }
+    .frame(width: CommandPanel.size.width, alignment: .top)
+    .clipShape(.rect(cornerRadius: 16))
+    .glassEffect(.regular, in: .rect(cornerRadius: 16))
+    .shadow(color: .black.opacity(0.18), radius: 14, y: 6)
+    .animation(.smooth(duration: 0.28), value: textAreaHeight)
+    .animation(.smooth(duration: 0.35), value: model.answer == nil)
+    .padding(CommandPanel.margin)
+    .frame(width: CommandPanel.windowSize.width, height: CommandPanel.windowSize.height, alignment: .top)
+    .onChange(of: model.focusToken) { focused = true }
+  }
+
+  private var inputRow: some View {
     // Top-aligned rows: a new line extends the bar downward while the icon, the first line and
     // the top edge stay where they are. Field and live transcript share one scroll view, so they
     // scroll together; it is anchored at the bottom, so the newest line stays in view.
@@ -214,13 +322,140 @@ struct CommandPanelView: View {
     .padding(.horizontal, 18)
     .padding(.vertical, Self.verticalPadding)
     .frame(width: CommandPanel.size.width, height: textAreaHeight + 2 * Self.verticalPadding, alignment: .top)
-    .clipShape(.rect(cornerRadius: 16))
-    .glassEffect(.regular, in: .rect(cornerRadius: 16))
-    .shadow(color: .black.opacity(0.18), radius: 14, y: 6)
-    .animation(.smooth(duration: 0.28), value: textAreaHeight)
-    .padding(CommandPanel.margin)
-    .frame(width: CommandPanel.windowSize.width, height: CommandPanel.windowSize.height, alignment: .top)
-    .onChange(of: model.focusToken) { focused = true }
+  }
+}
+
+/// A direct answer below the input, set apart from it: a hairline, a slightly tinted ground, a
+/// sparkles label and a smaller font. While the model searches, the label pulses; the text then
+/// types itself out (`CommandPanelModel.reveal`) and the area grows with it up to
+/// `CommandPanel.answerMaxHeight`, after which it scrolls and follows the newest line.
+struct AnswerArea: View {
+  let answer: PanelAnswer
+  let shown: String
+  let stale: Bool
+  @State private var contentHeight: CGFloat = 0
+  @State private var copied = false
+
+  private static let headerHeight: CGFloat = 34
+
+  private var busy: Bool { answer.phase == .thinking || answer.phase == .streaming }
+
+  var body: some View {
+    VStack(alignment: .leading, spacing: 0) {
+      Divider().opacity(0.6)
+      header
+      ScrollView(.vertical) {
+        content
+          .frame(maxWidth: .infinity, alignment: .leading)
+          .padding(.horizontal, 18)
+          .padding(.bottom, 14)
+          .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { contentHeight = $0 }
+      }
+      .defaultScrollAnchor(busy ? .bottom : .top)
+      .scrollIndicators(.automatic)
+      .scrollBounceBehavior(.basedOnSize)
+      .frame(height: min(contentHeight, CommandPanel.answerMaxHeight - Self.headerHeight))
+      .animation(.smooth(duration: 0.25), value: contentHeight)
+    }
+    .background(Color.primary.opacity(0.035))
+    .opacity(stale ? 0.45 : 1)
+    .animation(.smooth(duration: 0.2), value: stale)
+  }
+
+  private var header: some View {
+    HStack(spacing: 6) {
+      Image(systemName: "sparkles")
+        .font(.system(size: 12, weight: .semibold))
+        .foregroundStyle(LinearGradient(colors: [.purple, .blue], startPoint: .topLeading, endPoint: .bottomTrailing))
+        .symbolEffect(.pulse, isActive: busy)
+      Text(label)
+        .font(.system(size: 12, weight: .semibold))
+        .foregroundStyle(.secondary)
+        .contentTransition(.opacity)
+        .animation(.smooth, value: label)
+      Spacer()
+      if answer.phase == .done {
+        Button {
+          NSPasteboard.general.clearContents()
+          NSPasteboard.general.setString(answer.text, forType: .string)
+          copied = true
+        } label: {
+          Label(copied ? "Kopiert" : "Kopieren", systemImage: copied ? "checkmark" : "doc.on.doc")
+            .font(.system(size: 11, weight: .medium))
+            .contentTransition(.symbolEffect(.replace))
+        }
+        .buttonStyle(.borderless)
+        .foregroundStyle(.secondary)
+        .transition(.opacity)
+      }
+    }
+    .padding(.horizontal, 18)
+    .frame(height: Self.headerHeight)
+    .animation(.smooth, value: answer.phase == .done)
+  }
+
+  private var label: String {
+    switch answer.phase {
+    case .thinking: "Suche Antwort…"
+    case .streaming, .done: "Antwort"
+    case .failed: "Keine Antwort"
+    }
+  }
+
+  @ViewBuilder private var content: some View {
+    switch answer.phase {
+    case .thinking:
+      ThinkingLine()
+    case .failed(let message):
+      Text(message)
+        .font(.system(size: 14))
+        .foregroundStyle(.red.opacity(0.85))
+        .textSelection(.enabled)
+    case .streaming, .done:
+      Text(Self.markdown(shown))
+        .font(.system(size: 15))
+        .lineSpacing(3)
+        .foregroundStyle(.primary.opacity(0.9))
+        .textSelection(.enabled)
+        .fixedSize(horizontal: false, vertical: true)
+    }
+  }
+
+  /// Inline markdown (bold, italics, links, code) with list dashes drawn as bullets; block syntax
+  /// the model was told not to use stays plain text.
+  static func markdown(_ text: String) -> AttributedString {
+    let bulleted = text
+      .split(separator: "\n", omittingEmptySubsequences: false)
+      .map { line -> String in
+        let trimmed = line.drop { $0 == " " }
+        let indent = String(line.prefix(line.count - trimmed.count))
+        for marker in ["- ", "* "] where trimmed.hasPrefix(marker) {
+          return indent + "•  " + trimmed.dropFirst(2)
+        }
+        return String(line)
+      }
+      .joined(separator: "\n")
+    let options = AttributedString.MarkdownParsingOptions(interpretedSyntax: .inlineOnlyPreservingWhitespace)
+    return (try? AttributedString(markdown: bulleted, options: options)) ?? AttributedString(bulleted)
+  }
+}
+
+/// Three dots that breathe one after another while the answer is being looked up.
+struct ThinkingLine: View {
+  var body: some View {
+    HStack(spacing: 5) {
+      ForEach(0..<3, id: \.self) { i in
+        Circle()
+          .fill(Color.secondary)
+          .frame(width: 6, height: 6)
+          .phaseAnimator([0.25, 1.0]) { dot, phase in
+            dot.opacity(phase)
+          } animation: { _ in
+            .easeInOut(duration: 0.55).delay(Double(i) * 0.18)
+          }
+      }
+    }
+    .frame(height: 20)
   }
 }
 

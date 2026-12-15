@@ -38,6 +38,10 @@ final class AppController {
   /// What the agent learned in earlier tasks (repairs, "merk dir …").
   let memory = AgentMemory(url: AgentMemory.defaultURL)
   let windows = WindowRegistry()
+  /// Routing and streaming of a direct answer in the panel (`AppController+Answer.swift`).
+  var answerTask: Task<Void, Never>?
+  /// Questions answered in this panel session, for follow-ups.
+  var conversation: [ChatTurn] = []
 
   init() {
     settings = settingsStore.load()
@@ -82,16 +86,10 @@ final class AppController {
     if currentTask != nil {
       stopTask(reason: "escape")
     } else {
+      endConversation()
       panelModel.clear()
       panel.dismiss()
     }
-  }
-
-  private func submit(_ request: String) {
-    guard currentTask == nil else { return }
-    panelModel.clear()
-    panel.dismiss()
-    startTask(request)
   }
 
   /// Stop button, kill switch, Escape: ends the task at once. The UI shows "Gestoppt" right away,

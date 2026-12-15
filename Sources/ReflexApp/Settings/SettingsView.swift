@@ -157,6 +157,7 @@ struct SettingsView: View {
       }
       Toggle("Text vor dem Senden bearbeiten", isOn: $model.settings.editBeforeSend)
       Toggle("Diktat vor dem Senden bereinigen (schnelles Modell, z. B. „oif.at“ → „orf.at“)", isOn: $model.settings.cleanTranscripts)
+      Toggle("Fragen ohne Aktion direkt im Eingabefeld beantworten (mit Websuche)", isOn: $model.settings.directAnswers)
       Toggle("Zeigen, welches System gerade arbeitet", isOn: $model.settings.showMindBadge)
     }
     .formStyle(.grouped)

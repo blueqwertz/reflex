@@ -52,6 +52,22 @@ enum ModelFactory {
     }
   }
 
+  /// The streaming model for direct answers (`ReflexSettings.answerModel`); nil when off or its
+  /// key is missing.
+  static func answerer(_ settings: ReflexSettings, secrets: any SecretStore) -> (any AnswerStreaming)? {
+    guard settings.directAnswers, let model = settings.answerModel else { return nil }
+    switch ProviderCatalog.info(model.provider)?.api {
+    case .anthropicMessages:
+      return try? StreamingAnswerer(settings: model, apiKey: secrets.secret(.anthropic), wire: .anthropic)
+    case .chatCompletions:
+      return try? StreamingAnswerer(
+        settings: model, apiKey: secrets.secret(ChatCompletionsReasoningModel.secretKey(for: model)),
+        wire: .chatCompletions)
+    case .jev, nil:
+      return nil
+    }
+  }
+
   /// The fast model that cleans dictated commands (`ReflexSettings.cleanupModel`); nil when off
   /// or its key is missing.
   static func cleaner(_ settings: ReflexSettings, secrets: any SecretStore) -> (any TranscriptCleaning)? {

@@ -35,6 +35,11 @@ public struct ReflexSettings: Codable, Sendable, Equatable {
   public var cleanTranscripts: Bool
   /// Model for that; nil uses the planner's model with short limits (`cleanupModel`).
   public var transcriptCleanup: ModelSettings?
+  /// Questions that need no action ("Wie wird das Wetter morgen?") are answered in the panel,
+  /// streamed, instead of being planned as a task.
+  public var directAnswers: Bool
+  /// Model for direct answers; nil uses the planner's model with web search (`answerModel`).
+  public var answer: ModelSettings?
 
   // Privacy (§8.10).
   /// Bundle ids for which no screenshot and no AX text ever leaves the Mac.
@@ -80,6 +85,8 @@ public struct ReflexSettings: Codable, Sendable, Equatable {
     editBeforeSend: Bool = false,
     cleanTranscripts: Bool = true,
     transcriptCleanup: ModelSettings? = nil,
+    directAnswers: Bool = true,
+    answer: ModelSettings? = nil,
     blockedApps: [String] = Self.defaultBlockedApps,
     sendScreenshots: Bool = true,
     logImages: Bool = false,
@@ -109,6 +116,8 @@ public struct ReflexSettings: Codable, Sendable, Equatable {
     self.editBeforeSend = editBeforeSend
     self.cleanTranscripts = cleanTranscripts
     self.transcriptCleanup = transcriptCleanup
+    self.directAnswers = directAnswers
+    self.answer = answer
     self.blockedApps = blockedApps
     self.sendScreenshots = sendScreenshots
     self.logImages = logImages
@@ -162,6 +171,17 @@ public struct ReflexSettings: Codable, Sendable, Equatable {
     return model
   }
 
+  /// The model for direct answers: `answer`, else the planner's model with web search, a larger
+  /// answer budget and no retries (a stream is not retried).
+  public var answerModel: ModelSettings? {
+    if let answer { return answer }
+    guard var model = planner else { return nil }
+    model.parameters["maxTokens"] = "1500"
+    model.parameters["timeoutSeconds"] = "30"
+    if model.provider == "openrouter" { model.parameters["webSearch"] = "true" }
+    return model
+  }
+
   public static let defaultPlanner = ModelSettings(
     provider: "openrouter", modelId: "deepseek/deepseek-v4.1-flash-1214",
     endpoint: "https://openrouter.ai/api/v1/chat/completions",
@@ -194,7 +214,7 @@ public struct ReflexSettings: Codable, Sendable, Equatable {
 extension ReflexSettings {
   private enum CodingKeys: String, CodingKey {
     case speech, speechCommit, decision, planner, reasoning, reasoningDifficult, offeredModels, knownModels
-    case thresholdsByModel, speechLanguage, speechMode, live, editBeforeSend, cleanTranscripts, transcriptCleanup, blockedApps
+    case thresholdsByModel, speechLanguage, speechMode, live, editBeforeSend, cleanTranscripts, transcriptCleanup, directAnswers, answer, blockedApps
     case sendScreenshots, logImages, planScreenshot, postCheckScreenshot, planCache, memory, showMindBadge, language, maxStepsPerTask, maxRepairsPerTask
     case settleDelay, maxCandidates
   }
@@ -227,6 +247,8 @@ extension ReflexSettings {
     editBeforeSend = try c.decodeIfPresent(Bool.self, forKey: .editBeforeSend) ?? d.editBeforeSend
     cleanTranscripts = try c.decodeIfPresent(Bool.self, forKey: .cleanTranscripts) ?? d.cleanTranscripts
     transcriptCleanup = try c.decodeIfPresent(ModelSettings.self, forKey: .transcriptCleanup)
+    directAnswers = try c.decodeIfPresent(Bool.self, forKey: .directAnswers) ?? d.directAnswers
+    answer = try c.decodeIfPresent(ModelSettings.self, forKey: .answer)
     blockedApps = try c.decodeIfPresent([String].self, forKey: .blockedApps) ?? d.blockedApps
     sendScreenshots = try c.decodeIfPresent(Bool.self, forKey: .sendScreenshots) ?? d.sendScreenshots
     logImages = try c.decodeIfPresent(Bool.self, forKey: .logImages) ?? d.logImages

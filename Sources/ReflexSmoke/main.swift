@@ -12,7 +12,8 @@ import ReflexCore
 // (headers redacted, base64 shortened) for re-checking the test fixtures.
 
 let usage = """
-  usage: reflex-smoke jev|claude [--settings FILE] [--image FILE] [--record DIR] [--difficult]
+  usage: reflex-smoke answer QUESTION
+         reflex-smoke jev|claude [--settings FILE] [--image FILE] [--record DIR] [--difficult]
          reflex-smoke planbench [--settings FILE] [--image FILE] [--variants a,b] [--reps N] [--only ids] [--out FILE] [--show]
   """
 
@@ -70,6 +71,22 @@ func smokeClaude(_ settings: ReflexSettings, image: ImageAsset?, difficult: Bool
   }
 }
 
+/// Streams a direct answer with the answer model (planner model; key from OPENROUTER_API_KEY etc.).
+func smokeAnswer(_ settings: ReflexSettings, question: String) async throws {
+  guard let model = settings.answerModel else { throw ProviderError.misconfigured("no answer model") }
+  let key = ProcessInfo.processInfo.environment[ProviderCatalog.info(model.provider)?.secretKey.rawValue ?? ""]
+  let wire: StreamingAnswerer.Wire = ProviderCatalog.info(model.provider)?.api == .anthropicMessages ? .anthropic : .chatCompletions
+  let answerer = try StreamingAnswerer(settings: model, apiKey: key, wire: wire)
+  let start = ContinuousClock.now
+  var first: Duration?
+  for try await piece in answerer.stream(question, context: AnswerContext()) {
+    if first == nil { first = ContinuousClock.now - start }
+    print(piece, terminator: "")
+    fflush(stdout)
+  }
+  print("\n\n[first piece after \(first.map { "\($0)" } ?? "-"), total \(ContinuousClock.now - start)]")
+}
+
 func main() async -> Int32 {
   let args: CLIArguments
   do {
@@ -78,7 +95,7 @@ func main() async -> Int32 {
     print("\(error)\n\(usage)")
     return 2
   }
-  guard let which = args.positionals.first, ["jev", "claude", "planbench"].contains(which) else {
+  guard let which = args.positionals.first, ["jev", "claude", "planbench", "answer"].contains(which) else {
     print(usage)
     return 2
   }
@@ -90,6 +107,7 @@ func main() async -> Int32 {
     switch which {
     case "jev": try await smokeJev(settings, image: image, transport: transport)
     case "planbench": try await PlanBench.run(settings, args: args, image: image)
+    case "answer": try await smokeAnswer(settings, question: args.positionals.dropFirst().joined(separator: " "))
     default: try await smokeClaude(settings, image: image, difficult: args.has("difficult"), transport: transport)
     }
     return 0
