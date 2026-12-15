@@ -40,10 +40,13 @@ public final class StatusPillPanel: NSPanel {
     hasShadow = true
     // Never in our own screenshots (§8.3); ScreenCaptureService also excludes the whole app.
     sharingType = .none
-    let host = NSHostingView(rootView: StatusPillView(model: model))
+    let host = NSHostingController(rootView: StatusPillView(model: model))
     host.sizingOptions = [.preferredContentSize]
-    contentView = host
+    hosting = host
+    contentView = host.view
   }
+
+  private var hosting: NSHostingController<StatusPillView>?
 
   public override var canBecomeKey: Bool { false }
   public override var canBecomeMain: Bool { false }
@@ -52,7 +55,10 @@ public final class StatusPillPanel: NSPanel {
   public func reposition() {
     let screen = NSScreen.screens.first { $0.frame.contains(NSEvent.mouseLocation) } ?? NSScreen.main
     guard let screen else { return }
-    let size = contentView?.fittingSize ?? frame.size
+    // NSHostingView.fittingSize came back 0x0 on macOS 27 (pill on screen but invisible); ask
+    // SwiftUI for the size instead and keep a floor so the pill can never collapse.
+    let fitted = hosting?.sizeThatFits(in: CGSize(width: 640, height: 200)) ?? frame.size
+    let size = CGSize(width: max(fitted.width, 120), height: max(fitted.height, 32))
     let visible = screen.visibleFrame
     setFrame(
       NSRect(x: visible.midX - size.width / 2, y: visible.maxY - size.height - 8, width: size.width, height: size.height),
