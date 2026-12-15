@@ -7,6 +7,7 @@ repos=(
   openclaw/AXorcist
   openclaw/Peekaboo
   iFurySt/open-codex-computer-use
+  reason-machines/OpenAra
   JUNERDD/Atd
   vercel-labs/agent-desktop
   Draxo-io/spit

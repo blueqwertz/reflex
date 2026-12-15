@@ -47,7 +47,12 @@ Every change carries `// REFLEX PATCH: <reason>` in the source.
    is not shipped, so this fallback glyph is what users see), and
    `SoftwareCursorView` sets `contentsScale` from the window's backing scale (Mac test 2.9).
    `drawPointer` shifts the glyph so its rotated tip always sits on `tipAnchor`, the point the
-   panel places on the click target.
+   panel places on the click target. (Fallback only since patch 8.)
+8. `SoftwareCursorGlyphRenderer.swift`, `OpenAraGlyph`: draws the OpenAra cursor PNG
+   (`Resources/openara-cursor-graphite-256.png` from reason-machines/OpenAra e3663ad, MIT,
+   Ara Software Inc.; license in `LICENSE-OpenAra`) instead of the procedural glyph. Upright
+   (points up-left), no fog, tip measured from the artwork and pinned to `tipAnchor`, rotation and
+   click pulse pivot on the tip. `Package.swift` declares the resource.
 
 The now unused upstream helpers `visualCursorEnabled(environment:)`,
 `visualCursorBurstFloor(environment:)` and `visualCursorObservationFileURL(environment:)`

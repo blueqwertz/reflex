@@ -65,6 +65,11 @@ enum SoftwareCursorGlyphRenderer {
     ) {
         let drawingState = state.appKitDrawingState
 
+        if let glyph = OpenAraGlyph.image {
+            OpenAraGlyph.draw(glyph, context: context, rotation: drawingState.rotation, clickProgress: drawingState.clickProgress)
+            return
+        }
+
         if let referenceImage {
             drawReferenceImage(
                 referenceImage,
@@ -326,4 +331,46 @@ func loadReferenceCursorWindowImage() -> NSImage? {
         .appendingPathComponent("docs/references/codex-computer-use-reverse-engineering/assets/extracted-2026-04-19/\(SoftwareCursorGlyphMetrics.referenceImageResourceName).png")
 
     return NSImage(contentsOf: referenceURL)
+}
+
+// REFLEX PATCH: the OpenAra cursor glyph (github.com/reason-machines/OpenAra, MIT, Ara Software
+// Inc.; see LICENSE-OpenAra). An upright arrow pointing up-left like the system cursor, drawn the
+// way OpenAra draws it (PNG, no fog). Two differences from OpenAra:
+// - The tip is measured from the artwork (≈ 91, 88 in the 256 px canvas, top-left origin) and the
+//   glyph is placed so that tip sits exactly on `tipAnchor`, the point the panel puts on the
+//   click target. OpenAra's own anchor (42.15, 49.10) does not match its artwork.
+// - Rotation and the click pulse pivot around the tip, so the tip never leaves the target. The
+//   dynamics rotate toward the flight direction while moving and spring back to 0 (upright) when
+//   the cursor slows down, so it always points up-left when it clicks.
+enum OpenAraGlyph {
+    static let resourceName = "openara-cursor-graphite-256"
+    /// Drawn size in points (OpenAra draws its 256 px art into 88 pt).
+    static let drawSize = CGSize(width: 88, height: 88)
+    /// Tip in the 256 px artwork, top-left origin.
+    static let artworkTip = CGPoint(x: 91, y: 88)
+    static let artworkSize: CGFloat = 256
+
+    nonisolated(unsafe) static let image: NSImage? = Bundle.module
+        .url(forResource: resourceName, withExtension: "png")
+        .flatMap { NSImage(contentsOf: $0) }
+
+    static func draw(_ image: NSImage, context: CGContext, rotation: CGFloat, clickProgress: CGFloat) {
+        let anchor = SoftwareCursorGlyphMetrics.tipAnchor  // view coordinates, y up
+        let scale = drawSize.width / artworkSize
+        // Tip inside the drawn rect, y up.
+        let tipInRect = CGPoint(x: artworkTip.x * scale, y: drawSize.height - artworkTip.y * scale)
+        let rect = CGRect(
+            x: anchor.x - tipInRect.x, y: anchor.y - tipInRect.y,
+            width: drawSize.width, height: drawSize.height)
+        let pulse = 1 - clickProgress * 0.06
+
+        context.saveGState()
+        context.interpolationQuality = .high
+        context.translateBy(x: anchor.x, y: anchor.y)
+        context.rotate(by: rotation)
+        context.scaleBy(x: pulse, y: pulse)
+        context.translateBy(x: -anchor.x, y: -anchor.y)
+        image.draw(in: rect, from: .zero, operation: .sourceOver, fraction: 1)
+        context.restoreGState()
+    }
 }

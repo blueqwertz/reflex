@@ -9,6 +9,7 @@ let package = Package(
         .library(name: "OCUCursor", targets: ["OCUCursor"]),
     ],
     targets: [
-        .target(name: "OCUCursor", path: "Sources/OCUCursor"),
+        // REFLEX PATCH: bundles the OpenAra cursor glyph (MIT, see LICENSE-OpenAra).
+        .target(name: "OCUCursor", path: "Sources/OCUCursor", resources: [.process("Resources")]),
     ]
 )
