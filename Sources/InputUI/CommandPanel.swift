@@ -1,0 +1,140 @@
+import AppKit
+import ReflexCore
+import SwiftUI
+
+/// What the command panel shows. The live transcript is split into the committed part and the
+/// provisional tail, like the Claude app: the tail is redrawn every ~0.3 s, the committed part
+/// only grows.
+@MainActor
+@Observable
+public final class CommandPanelModel {
+  public var text = ""
+  public var provisional = ""
+  public var isListening = false
+  /// Status line while a task runs and the panel is open (alternative to the pill, §7).
+  public var status: String?
+  /// Set by the panel when it is shown, so the text field takes focus.
+  var focusToken = 0
+
+  public var onSubmit: @MainActor (String) -> Void = { _ in }
+  public var onCancel: @MainActor () -> Void = {}
+
+  public init() {}
+
+  /// Append committed speech to the typed text.
+  public func appendCommitted(_ segment: String) {
+    let trimmed = segment.trimmingCharacters(in: .whitespaces)
+    guard !trimmed.isEmpty else { return }
+    if text.isEmpty || text.hasSuffix(" ") {
+      text += trimmed
+    } else {
+      text += " " + trimmed
+    }
+    provisional = ""
+  }
+
+  public func clear() {
+    text = ""
+    provisional = ""
+    isListening = false
+    status = nil
+  }
+
+  func submit() {
+    let request = (text + (provisional.isEmpty ? "" : " " + provisional))
+      .trimmingCharacters(in: .whitespacesAndNewlines)
+    guard !request.isEmpty else { return }
+    onSubmit(request)
+  }
+}
+
+/// Non-activating, borderless panel centered on the active screen, above full-screen apps and on
+/// all Spaces (§7). It becomes key so the text field gets typing, but never activates Reflex, so
+/// the app in front stays the frontmost app (that is the app the task usually targets).
+public final class CommandPanel: NSPanel {
+  public static let size = NSSize(width: 640, height: 56)
+  public let model: CommandPanelModel
+
+  public init(model: CommandPanelModel) {
+    self.model = model
+    super.init(
+      contentRect: NSRect(origin: .zero, size: Self.size),
+      styleMask: [.nonactivatingPanel, .borderless, .fullSizeContentView],
+      backing: .buffered, defer: false)
+    isFloatingPanel = true
+    level = .floating
+    collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .transient]
+    hidesOnDeactivate = false
+    isMovableByWindowBackground = true
+    backgroundColor = .clear
+    isOpaque = false
+    hasShadow = true
+    // Never in our own screenshots (§8.3).
+    sharingType = .none
+    let host = NSHostingView(rootView: CommandPanelView(model: model))
+    host.sizingOptions = [.preferredContentSize]
+    contentView = host
+  }
+
+  public override var canBecomeKey: Bool { true }
+  public override var canBecomeMain: Bool { false }
+
+  /// Escape closes the panel (and, while a task runs, stops it: the owner decides in onCancel).
+  public override func cancelOperation(_ sender: Any?) {
+    model.onCancel()
+  }
+
+  public func present() {
+    let screen = NSScreen.main ?? NSScreen.screens.first
+    if let frame = screen?.visibleFrame {
+      let origin = NSPoint(
+        x: frame.midX - Self.size.width / 2,
+        y: frame.minY + frame.height * 0.62)
+      setFrameOrigin(origin)
+    }
+    model.focusToken += 1
+    makeKeyAndOrderFront(nil)
+  }
+
+  public func dismiss() {
+    orderOut(nil)
+  }
+}
+
+struct CommandPanelView: View {
+  @Bindable var model: CommandPanelModel
+  @FocusState private var focused: Bool
+
+  var body: some View {
+    VStack(alignment: .leading, spacing: 4) {
+      HStack(spacing: 10) {
+        Image(systemName: model.isListening ? "waveform" : "sparkle")
+          .font(.system(size: 18, weight: .medium))
+          .foregroundStyle(model.isListening ? Color.orange : Color.secondary)
+          .symbolEffect(.variableColor.iterative, isActive: model.isListening)
+        ZStack(alignment: .leading) {
+          TextField("Was soll ich tun?", text: $model.text)
+            .textFieldStyle(.plain)
+            .font(.system(size: 20))
+            .focused($focused)
+            .onSubmit { model.submit() }
+          if !model.provisional.isEmpty {
+            // The provisional tail, drawn after the committed text in a lighter tone.
+            (Text(model.text.isEmpty ? "" : model.text + " ").foregroundColor(.clear)
+              + Text(model.provisional).foregroundColor(.secondary))
+              .font(.system(size: 20))
+              .lineLimit(1)
+              .allowsHitTesting(false)
+          }
+        }
+      }
+      if let status = model.status {
+        Text(status).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+      }
+    }
+    .padding(.horizontal, 18)
+    .frame(width: CommandPanel.size.width, height: model.status == nil ? 56 : 70)
+    .glassEffect(.regular, in: .rect(cornerRadius: 16))
+    .onChange(of: model.focusToken) { focused = true }
+  }
+}
