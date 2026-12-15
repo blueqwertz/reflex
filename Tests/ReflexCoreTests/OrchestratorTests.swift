@@ -93,6 +93,39 @@ import Testing
     #expect(await h.actuator.commands.map(\.action.kind) == [.press, .menu])
   }
 
+  @Test func secondRepairUsesTheDifficultModel() async throws {
+    let decision = ScriptedDecision()
+    await decision.set(post: [(0.1, 0.0, "escalate"), (0.1, 0.0, "escalate"), (0.95, 0.0, "done")])
+    func menuStep(_ id: String) -> Step {
+      Step(id: id, intent: "Menü", action: Action(kind: .menu, path: ["Ablage", "Neue Notiz"]), postcondition: "Notiz offen.")
+    }
+    let first = FakeReasoning(patches: [PlanPatch(decision: .patch, fromStepId: "s1", steps: [menuStep("m1")])])
+    let hard = FakeReasoning(patches: [PlanPatch(decision: .patch, fromStepId: "m1", steps: [menuStep("m2")])], modelId: "fake-opus")
+    let h = Harness(decision: decision, reasoning: first, difficultReasoning: hard)
+    let result = await h.orchestrator.run(plan: Plan(goal: "g", steps: [pressNewNote()]), request: "r")
+    #expect(result.outcome == .succeeded)
+    #expect(await first.repairRequests.count == 1)
+    let second = try #require(await hard.repairRequests.first)
+    #expect(second.difficult)
+    #expect(second.currentStepId == "m1")
+    #expect(result.plan?.steps.map(\.id) == ["m2"])
+  }
+
+  @Test func patchedIrreversibleStepStillAsks() async throws {
+    let decision = ScriptedDecision()
+    await decision.set(post: [(0.1, 0.0, "escalate"), (0.95, 0.0, "done")])
+    let send = Step(
+      id: "send", intent: "Senden", action: Action(kind: .key, keys: "cmd+return"), postcondition: "Gesendet.",
+      risk: .irreversible)
+    let presenter = RecordingPresenter(confirm: false)
+    let reasoning = FakeReasoning(patches: [PlanPatch(decision: .patch, fromStepId: "s1", steps: [send])])
+    let h = Harness(decision: decision, reasoning: reasoning, presenter: presenter)
+    let result = await h.orchestrator.run(plan: Plan(goal: "g", steps: [pressNewNote()]), request: "r")
+    #expect(result.outcome == .declined(stepId: "send"))
+    #expect(await presenter.prompts.count == 1)
+    #expect(await h.actuator.commands.map(\.action.kind) == [.press])
+  }
+
   @Test func askEndsWithAQuestion() async throws {
     let decision = ScriptedDecision()
     await decision.set(precondition: 0.1)

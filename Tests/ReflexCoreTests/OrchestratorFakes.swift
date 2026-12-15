@@ -124,13 +124,14 @@ actor ScriptedDecision: DecisionModel {
 }
 
 actor FakeReasoning: ReasoningModel {
-  nonisolated let descriptor = ModelDescriptor(role: .reasoning, provider: "fake", modelId: "fake-claude")
+  nonisolated let descriptor: ModelDescriptor
   var planToReturn: Plan?
   var patches: [PlanPatch]
   private(set) var repairRequests: [RepairRequest] = []
   private(set) var planContexts: [ReasoningContext] = []
 
-  init(plan: Plan? = nil, patches: [PlanPatch] = []) {
+  init(plan: Plan? = nil, patches: [PlanPatch] = [], modelId: String = "fake-claude") {
+    descriptor = ModelDescriptor(role: .reasoning, provider: "fake", modelId: modelId)
     planToReturn = plan
     self.patches = patches
   }
@@ -192,6 +193,7 @@ struct Harness {
   init(
     perceiver: FakePerceiver = FakePerceiver(), actuator: FakeActuator = FakeActuator(),
     decision: ScriptedDecision = ScriptedDecision(), reasoning: FakeReasoning? = nil,
+    difficultReasoning: FakeReasoning? = nil,
     presenter: RecordingPresenter = RecordingPresenter(), settings: ReflexSettings = ReflexSettings(),
     log: DecisionLog? = nil
   ) {
@@ -203,7 +205,8 @@ struct Harness {
     orchestrator = Orchestrator(
       dependencies: Orchestrator.Dependencies(
         perceiver: perceiver, candidates: SimpleCandidates(), actuator: actuator, decision: decision,
-        reasoning: reasoning, presenter: presenter, log: log, ownPid: 1),
+        reasoning: reasoning, difficultReasoning: difficultReasoning, presenter: presenter, log: log,
+        ownPid: 1),
       settings: settings, sleep: { _ in })
   }
 }
