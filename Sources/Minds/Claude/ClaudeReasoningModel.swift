@@ -14,7 +14,9 @@ import ReflexCore
 /// `maxTokens` (8192), `timeoutSeconds` (90), `anthropicVersion` (2026-10-21), `retries` (2,
 /// network/rate limit), `validationRetries` (1), `effort` (sent as `output_config.effort`),
 /// `betas` (comma-separated `anthropic-beta`), `fallbacks` (`default`, or comma-separated model
-/// ids; needs the matching beta).
+/// ids; needs the matching beta), `thinking` (`adaptive`, `disabled`, …; sent as `thinking.type`,
+/// omitted when unset), `cache` (`off` drops the prompt-cache breakpoint on the system block; tools
+/// and system are static, so by default they are cached).
 public struct ClaudeReasoningModel: ReasoningModel {
   public let descriptor: ModelDescriptor
 
@@ -29,6 +31,8 @@ public struct ClaudeReasoningModel: ReasoningModel {
   private let effort: String?
   private let betas: [String]
   private let fallbacks: JSONValue?
+  private let thinking: String?
+  private let cacheSystem: Bool
   private let sleep: @Sendable (Double) async throws -> Void
   private let log = ReflexLog.logger("claude")
 
@@ -53,6 +57,8 @@ public struct ClaudeReasoningModel: ReasoningModel {
     effort = settings.parameter("effort").flatMap { $0.isEmpty ? nil : $0 }
     betas = Self.list(settings.parameter("betas"))
     fallbacks = Self.fallbacks(settings.parameter("fallbacks"))
+    thinking = settings.parameter("thinking").flatMap { $0.isEmpty ? nil : $0 }
+    cacheSystem = settings.parameter("cache") != "off"
     descriptor = ModelDescriptor(role: .reasoning, provider: settings.provider, modelId: settings.modelId)
   }
 
@@ -91,6 +97,10 @@ public struct ClaudeReasoningModel: ReasoningModel {
     for turn in 0...validationRetries {
       let response = try await send(makeHTTPRequest(messages: messages, tool: tool))
       let reply = try Self.decodeReply(response.body)
+      if let u = reply.usage {
+        log.notice(
+          "\(descriptor.modelId) \(name): in \(u.input) + cache read \(u.cacheRead) / write \(u.cacheWrite), out \(u.output)")
+      }
       switch reply.stopReason {
       case "refusal":
         throw ProviderError.refused(reply.refusalCategory ?? "unspecified")
@@ -145,13 +155,14 @@ public struct ClaudeReasoningModel: ReasoningModel {
     var body: [String: JSONValue] = [
       "model": .string(descriptor.modelId),
       "max_tokens": .number(Double(maxTokens)),
-      "system": .string(ClaudePlanSchema.system),
+      "system": Self.systemBlocks(cache: cacheSystem),
       "messages": .array(messages),
       "tools": [tool],
       "tool_choice": ["type": "auto", "disable_parallel_tool_use": true],
     ]
     if let effort { body["output_config"] = ["effort": .string(effort)] }
     if let fallbacks { body["fallbacks"] = fallbacks }
+    if let thinking { body["thinking"] = ["type": .string(thinking)] }
     let encoder = JSONEncoder()
     encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
     var headers = [
@@ -160,6 +171,13 @@ public struct ClaudeReasoningModel: ReasoningModel {
     ]
     if !betas.isEmpty { headers["anthropic-beta"] = betas.joined(separator: ",") }
     return HTTPRequest(url: endpoint, headers: headers, body: try encoder.encode(JSONValue.object(body)), timeout: timeout)
+  }
+
+  /// Tools render before system, so one breakpoint on the system block caches both.
+  static func systemBlocks(cache: Bool) -> JSONValue {
+    var block: [String: JSONValue] = ["type": "text", "text": .string(ClaudePlanSchema.system)]
+    if cache { block["cache_control"] = ["type": "ephemeral"] }
+    return [.object(block)]
   }
 
   static func userContent(_ text: String, screenshot: ImageAsset?) -> [JSONValue] {
@@ -180,6 +198,7 @@ public struct ClaudeReasoningModel: ReasoningModel {
     var content: [JSONValue]
     var stopReason: String?
     var refusalCategory: String?
+    var usage: Usage?
 
     func toolUse(named name: String) -> (id: String, input: JSONValue)? {
       for block in content where block["type"]?.stringValue == "tool_use" && block["name"]?.stringValue == name {
@@ -189,13 +208,35 @@ public struct ClaudeReasoningModel: ReasoningModel {
     }
   }
 
+  struct Usage: Equatable {
+    var input = 0
+    var cacheRead = 0
+    var cacheWrite = 0
+    var output = 0
+
+    init(input: Int = 0, cacheRead: Int = 0, cacheWrite: Int = 0, output: Int = 0) {
+      self.input = input
+      self.cacheRead = cacheRead
+      self.cacheWrite = cacheWrite
+      self.output = output
+    }
+
+    init?(_ value: JSONValue?) {
+      guard let value, case .object = value else { return nil }
+      func n(_ key: String) -> Int { value[key]?.intValue ?? 0 }
+      self.init(
+        input: n("input_tokens"), cacheRead: n("cache_read_input_tokens"),
+        cacheWrite: n("cache_creation_input_tokens"), output: n("output_tokens"))
+    }
+  }
+
   static func decodeReply(_ body: Data) throws -> Reply {
     guard let value = try? JSONDecoder().decode(JSONValue.self, from: body),
       let content = value["content"]?.arrayValue
     else { throw ProviderError.badResponse("not a Messages API response") }
     return Reply(
       content: content, stopReason: value["stop_reason"]?.stringValue,
-      refusalCategory: value["stop_details"]?["category"]?.stringValue)
+      refusalCategory: value["stop_details"]?["category"]?.stringValue, usage: Usage(value["usage"]))
   }
 
   static func describe(_ error: any Error) -> String {

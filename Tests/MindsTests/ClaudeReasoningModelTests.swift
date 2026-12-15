@@ -220,6 +220,28 @@ import Testing
     #expect(request.headers["anthropic-beta"] == nil)
   }
 
+  @Test func systemIsCachedAndThinkingFromSettings() throws {
+    let plain = try json(model(FakeTransport([])).makeHTTPRequest(messages: [], tool: ClaudePlanSchema.planToolDefinition).body)
+    let system = try #require(plain["system"] as? [NSDictionary])
+    #expect(system.count == 1)
+    #expect((system[0]["cache_control"] as? NSDictionary)?["type"] as? String == "ephemeral")
+    #expect(system[0]["text"] as? String == ClaudePlanSchema.system)
+    #expect(plain["thinking"] == nil)
+
+    var s = Self.settings
+    s.parameters["cache"] = "off"
+    s.parameters["thinking"] = "disabled"
+    let body = try json(model(FakeTransport([]), settings: s).makeHTTPRequest(messages: [], tool: ClaudePlanSchema.planToolDefinition).body)
+    #expect((body["system"] as? [NSDictionary])?.first?["cache_control"] == nil)
+    #expect((body["thinking"] as? NSDictionary)?["type"] as? String == "disabled")
+  }
+
+  @Test func usageIsDecoded() throws {
+    let body = Data(#"{"content":[],"stop_reason":"end_turn","usage":{"input_tokens":120,"cache_read_input_tokens":2048,"cache_creation_input_tokens":0,"output_tokens":310}}"#.utf8)
+    let reply = try ClaudeReasoningModel.decodeReply(body)
+    #expect(reply.usage == ClaudeReasoningModel.Usage(input: 120, cacheRead: 2048, cacheWrite: 0, output: 310))
+  }
+
   @Test func jsonValueRoundTripKeepsIntegers() throws {
     let data = Data(#"{"a":3,"b":2.5,"c":[true,null,"x"]}"#.utf8)
     let value = try JSONDecoder().decode(JSONValue.self, from: data)
