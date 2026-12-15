@@ -425,7 +425,7 @@ public actor Orchestrator {
     let result = try await model.decide(request)
     stats.decisionCalls += 1
     lastDecisionSummary = StateComposer.summarize(result)
-    for image in request.images { await deps.log?.store(image) }
+    for image in request.images { await deps.log?.store(image, taskId: taskId) }
     let ms = Double(result.latency.components.seconds) * 1000 + Double(result.latency.components.attoseconds) / 1e15
     logger.info("decision \(phase) \(step.id) \(Int(ms)) ms: \(self.lastDecisionSummary.joined(separator: "; "))")
     await deps.log?.append(

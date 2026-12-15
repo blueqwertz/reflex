@@ -131,12 +131,18 @@ public actor DecisionLog {
     }
   }
 
-  public func store(_ image: ImageAsset) {
+  /// Saves an image as `images/<taskId>-<ref>.<ext>`: refs repeat across launches, task ids do not.
+  public func store(_ image: ImageAsset, taskId: String) {
     guard saveImages else { return }
     let dir = directory.appendingPathComponent("images", isDirectory: true)
     let ext = image.format == .png ? "png" : "jpg"
     try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-    try? image.data.write(to: dir.appendingPathComponent("\(image.ref).\(ext)"))
+    try? image.data.write(to: dir.appendingPathComponent("\(Self.imageStem(taskId: taskId, ref: image.ref)).\(ext)"))
+  }
+
+  public static func imageStem(taskId: String, ref: String) -> String {
+    let safe = { (s: String) in String(s.map { $0.isLetter || $0.isNumber || $0 == "-" || $0 == "_" ? $0 : "-" }) }
+    return "\(safe(taskId))-\(safe(ref))"
   }
 
   public func close() {
