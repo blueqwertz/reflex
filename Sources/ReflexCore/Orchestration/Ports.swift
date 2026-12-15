@@ -1,0 +1,210 @@
+import AIComputerDriverKit
+import Foundation
+
+// The orchestrator talks to the outside world only through these ports. The app wires the real
+// implementations (Perception, Actuation, OverlayUI); tests use fakes.
+
+public struct AppRef: Codable, Sendable, Equatable {
+  public var pid: Int
+  public var bundleId: String?
+  public var name: String?
+
+  public init(pid: Int, bundleId: String? = nil, name: String? = nil) {
+    self.pid = pid
+    self.bundleId = bundleId
+    self.name = name
+  }
+
+  public var displayName: String { name ?? bundleId ?? "pid \(pid)" }
+}
+
+/// A screenshot of the target window, scaled for the decision model.
+public struct Screenshot: Sendable, Equatable {
+  public var image: ImageAsset
+  /// The captured area in global top-left screen points.
+  public var frame: DriverRect
+
+  public init(image: ImageAsset, frame: DriverRect) {
+    self.image = image
+    self.frame = frame
+  }
+
+  /// The global screen point at the center of a normalized box.
+  public func point(for box: NormalizedBox) -> DriverPoint {
+    DriverPoint(x: frame.x + box.centerX * frame.width, y: frame.y + box.centerY * frame.height)
+  }
+}
+
+public struct Observation: Sendable, Equatable {
+  public var app: AppRef
+  public var windowId: Int?
+  public var windowTitle: String?
+  public var snapshot: DriverSnapshotResult?
+  public var screenshot: Screenshot?
+  /// The app is on the privacy block list: nothing of it may be sent anywhere.
+  public var blocked: Bool
+
+  public init(
+    app: AppRef, windowId: Int? = nil, windowTitle: String? = nil,
+    snapshot: DriverSnapshotResult? = nil, screenshot: Screenshot? = nil, blocked: Bool = false
+  ) {
+    self.app = app
+    self.windowId = windowId
+    self.windowTitle = windowTitle
+    self.snapshot = snapshot
+    self.screenshot = screenshot
+    self.blocked = blocked
+  }
+
+  public var focusedElement: DriverElement? { snapshot?.elements.first { $0.focused == true } }
+}
+
+public protocol Perceiver: Sendable {
+  func frontmostApp() async -> AppRef?
+  func runningAppNames() async -> [String]
+  /// Snapshot (and optionally a screenshot) of the app's main window.
+  func observe(_ app: AppRef, includeScreenshot: Bool) async throws -> Observation
+}
+
+/// One element the decision model may pick.
+public struct Candidate: Sendable, Equatable {
+  /// The option label sent to the model, e.g. `e17`.
+  public var id: String
+  public var element: DriverElement
+  /// `AXButton 'Neue Notiz' · Toolbar · x=812,y=44`
+  public var label: String
+  /// Pre-sort score against the target hints (higher first).
+  public var score: Double
+
+  public init(id: String, element: DriverElement, label: String, score: Double) {
+    self.id = id
+    self.element = element
+    self.label = label
+    self.score = score
+  }
+}
+
+public struct CandidateSet: Sendable, Equatable {
+  public var candidates: [Candidate]
+  /// Interactive elements before the cut.
+  public var interactiveCount: Int
+
+  public init(candidates: [Candidate], interactiveCount: Int) {
+    self.candidates = candidates
+    self.interactiveCount = interactiveCount
+  }
+
+  public func candidate(_ id: String) -> Candidate? { candidates.first { $0.id == id } }
+}
+
+public protocol CandidateBuilding: Sendable {
+  func build(from snapshot: DriverSnapshotResult, target: TargetSpec?, excludingPid: Int?, limit: Int) -> CandidateSet
+  /// A compact outline of what is on screen, for state texts and System 2.
+  func outline(of snapshot: DriverSnapshotResult, excludingPid: Int?, limit: Int) -> [String]
+}
+
+public enum ResolvedTarget: Sendable, Equatable {
+  /// An element of the snapshot `snapshotId`.
+  case element(snapshotId: String, element: DriverElement)
+  /// A global screen point (box grounding).
+  case point(DriverPoint)
+  case none
+
+  public var centerPoint: DriverPoint? {
+    switch self {
+    case .element(_, let element):
+      element.frame.map { DriverPoint(x: $0.x + $0.width / 2, y: $0.y + $0.height / 2) }
+    case .point(let p): p
+    case .none: nil
+    }
+  }
+}
+
+public struct ActionCommand: Sendable, Equatable {
+  public var action: Action
+  public var app: AppRef?
+  public var windowId: Int?
+  public var target: ResolvedTarget
+
+  public init(action: Action, app: AppRef?, windowId: Int?, target: ResolvedTarget) {
+    self.action = action
+    self.app = app
+    self.windowId = windowId
+    self.target = target
+  }
+}
+
+public struct ActionReport: Sendable, Equatable {
+  public var route: String
+  public var dispatched: Bool
+  /// For open_app: the app that is now in front.
+  public var app: AppRef?
+
+  public init(route: String, dispatched: Bool, app: AppRef? = nil) {
+    self.route = route
+    self.dispatched = dispatched
+    self.app = app
+  }
+}
+
+public enum ActuationError: Error, Equatable, Sendable, CustomStringConvertible {
+  /// The driver (or system) refused. `code` is the driver's refusal code.
+  case refused(code: String, message: String?, mayHaveDispatched: Bool)
+  case driverUnavailable(String)
+  case launchFailed(String)
+  case unsupported(String)
+
+  public var mayHaveDispatched: Bool {
+    if case .refused(_, _, let may) = self { return may }
+    return false
+  }
+
+  public var description: String {
+    switch self {
+    case .refused(let code, let message, let may):
+      "refused \(code)\(message.map { ": \($0)" } ?? "")\(may ? " (may have dispatched)" : "")"
+    case .driverUnavailable(let s): "driver unavailable: \(s)"
+    case .launchFailed(let s): "launch failed: \(s)"
+    case .unsupported(let s): "unsupported: \(s)"
+    }
+  }
+}
+
+public protocol Actuator: Sendable {
+  func execute(_ command: ActionCommand) async throws -> ActionReport
+}
+
+// MARK: - Presentation
+
+public enum Mind: String, Codable, Sendable { case system1 = "S1", system2 = "S2" }
+
+public enum AgentPhase: String, Codable, Sendable {
+  case planning, acting, checking, confirming, repairing, done, failed, stopped, needsInput
+}
+
+public struct AgentStatus: Sendable, Equatable {
+  public var phase: AgentPhase
+  /// "Klicke", "Öffne App", "Prüfe Ergebnis…"
+  public var activity: String
+  /// "Neue Notiz"
+  public var target: String?
+  public var mind: Mind?
+
+  public init(phase: AgentPhase, activity: String, target: String? = nil, mind: Mind? = nil) {
+    self.phase = phase
+    self.activity = activity
+    self.target = target
+    self.mind = mind
+  }
+
+  /// "Tätigkeit · Ziel"
+  public var line: String { target.map { "\(activity) · \($0)" } ?? activity }
+}
+
+public protocol AgentPresenter: Sendable {
+  func update(_ status: AgentStatus) async
+  /// Ask the user to confirm a risky step. Returns false on cancel or stop.
+  func confirm(_ prompt: String) async -> Bool
+  /// Move the virtual cursor to a global point; `click` plays the click animation.
+  func pointAt(_ point: DriverPoint, click: Bool) async
+}
