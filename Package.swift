@@ -38,22 +38,24 @@ var targets: [Target] = [
   // escalation rules, orchestrator, decision log, live transcription loop. Foundation only.
   .target(name: "ReflexCore", dependencies: [kit], swiftSettings: strict),
   // CandidateBuilder (pure), screenshot scaling math (pure), ScreenCaptureService (macOS).
-  .target(name: "Perception", dependencies: ["ReflexCore", kit], swiftSettings: strict),
+  .target(name: "Perception", dependencies: ["ReflexCore", "DriverHost", kit], swiftSettings: strict),
   // Plan action -> driver primitive (pure), NSWorkspace system actions (macOS).
-  .target(name: "Actuation", dependencies: ["ReflexCore", kit], swiftSettings: strict),
+  .target(name: "Actuation", dependencies: ["ReflexCore", "DriverHost", kit], swiftSettings: strict),
   // Host side of the driver process, adapted from Atd's DriverClient/DriverProcess.
   .target(name: "DriverHost", dependencies: ["ReflexCore", kit], swiftSettings: strict),
   // Provider adapters behind DecisionModel (Jev) and ReasoningModel (Claude).
   .target(name: "Minds", dependencies: ["ReflexCore"], swiftSettings: strict),
 
   .executableTarget(name: "ReflexDriverCtl", dependencies: ["DriverHost", kit]),
+  // Test helper: speaks the driver protocol without touching AX (see DriverHostTests).
+  .executableTarget(name: "FakeReflexDriver", dependencies: [kit]),
   .executableTarget(name: "ReflexSmoke", dependencies: ["Minds", "ReflexCore"]),
   .executableTarget(name: "ReflexReplay", dependencies: ["Minds", "ReflexCore"]),
 
   .testTarget(name: "ReflexCoreTests", dependencies: ["ReflexCore", kit]),
   .testTarget(name: "PerceptionTests", dependencies: ["Perception", "ReflexCore", kit]),
   .testTarget(name: "ActuationTests", dependencies: ["Actuation", "ReflexCore", kit]),
-  .testTarget(name: "DriverHostTests", dependencies: ["DriverHost", kit]),
+  .testTarget(name: "DriverHostTests", dependencies: ["DriverHost", "FakeReflexDriver", kit]),
   .testTarget(
     name: "MindsTests", dependencies: ["Minds", "ReflexCore"], resources: [.copy("Fixtures")]),
 ]
