@@ -49,6 +49,7 @@
 - [x] (a0ebb3d) **3.2 `[vps]` `LiveTranscriber`.** Port von `references/cohere-transcribe-ui/server.py` (`LiveSession`) mit Silero-VAD aus FluidAudio: Zwischenstand alle 0,3 s, Festschreiben nach 1 s Pause, Teilung bei 20 s, Loslassen = sofort festschreiben. Parameter in den Einstellungen.
 - [x] (c26419a) **3.3 `[vps]` Mikrofon.** `AVAudioEngine` mit Voice-Processing (Echo-Unterdrückung), 16 kHz mono.
 - [ ] **3.4 `[mac]` Messen.** Zuerst `swift run -c release fluidaudiocli cohere-transcribe test.wav --model 2.0-nano …` in `references/FluidAudio`, dann in der App: Zeit pro Zwischenstand, Zeit bis zum festen Text, Speicher.
+  - CLI-Teil erledigt: deutscher 3,9-s-Clip („Öffne einen neuen Tab in Obsidian und lege eine Notiz an.") wortgenau, warm ~0,30 s pro Durchlauf, Spitzenspeicher ~470 MB. Offen: Messung in der App (Zwischenstände < 300 ms).
   - **Abnahme:** Zwischenstand < 300 ms; deutscher Satz von 3 s wird richtig erkannt.
 - [ ] **3.5 `[mensch]` Gefühlsprüfung.** Fühlt es sich an wie die Spracheingabe der Claude-App? Notizen in `docs/VOICE.md`.
 
@@ -97,6 +98,15 @@ Hebel, in dieser Reihenfolge:
 - [x] **7.7 `[mac]` Messung nachher.** Plan-Bench alt gegen neu im selben Lauf, Ergebnis in `docs/BENCHMARKS.md`.
   - **Abnahme:** Median Planen < 1,5 s, kein Rückgang bei gültigen Plänen auf dem Bench.
   - Ergebnis: Median 3,70 s → 1,08 s, p90 5,50 s → 2,46 s, 18/18 gültig, Checks 18/18 (Details `docs/BENCHMARKS.md`). Offen: Wirkung von Vorabruf und Plan-Cache in der App, OpenRouter-Schlüssel im Onboarding eintragen.
+
+## Phase 8: Anbieter verbinden
+
+Ziel: Im Onboarding beliebig viele Anbieter verbinden (Anthropic, OpenAI, OpenRouter, Google Gemini, Groq, Cerebras, dazu Jev); in den Einstellungen wählt man pro Rolle (Planer, System 2, schwierige Reparaturen) ein Modell aus allen verbundenen Anbietern.
+
+- [x] **8.1 `[vps]` Anbieterkatalog** (`ProviderCatalog`): Anbieter sind Daten (Schlüssel, API-Art, Endpunkt, Modell-Liste, Schlüssel-Link, Rollen, Vorschläge, Startparameter). `ModelFactory` wählt den Adapter nach API-Art, nicht nach Anbieter-ID. Neue Schlüssel: OpenAI, Gemini, Groq.
+- [x] **8.2 `[vps]` Modell-Listen laden** (`ProviderModels`, `GET /models`), gespeichert in `knownModels`; Auswahl je Rolle nur aus verbundenen Anbietern. Tests.
+- [x] **8.3 `[mac]` Onboarding und Einstellungen:** Abschnitt „Anbieter verbinden" mit Link zum Schlüssel; fertig erst mit Jev und mindestens einem Sprachmodell-Anbieter. Einstellungen: pro Rolle Anbieter, Modell-ID frei oder aus Vorschlägen, „Modelle laden".
+  - Offen `[mensch]`: in der App durchklicken (Schlüssel eintragen, Modelle laden, Planer wechseln).
 
 ## Arbeitsweise
 

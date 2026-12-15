@@ -5,7 +5,7 @@ import SwiftUI
 // Settings and history windows (6.1).
 extension AppController {
   func showSettings() {
-    let model = SettingsModel(settings: settings) { [weak self] new in
+    let model = SettingsModel(settings: settings, secrets: secrets) { [weak self] new in
       guard let self else { return }
       try self.settingsStore.save(new)
       self.settings = new

@@ -13,9 +13,10 @@ final class OnboardingWindowController {
     self.secrets = secrets
   }
 
-  /// Required permissions granted and both keys stored.
+  /// Required permissions granted, Jev key stored and at least one language-model provider connected.
   var isComplete: Bool {
     Permission.allRequiredGranted && SecretKey.required.allSatisfy { secrets.secret($0) != nil }
+      && ProviderCatalog.all.contains { $0.isLLM && secrets.secret($0.secretKey) != nil }
   }
 
   func show() {

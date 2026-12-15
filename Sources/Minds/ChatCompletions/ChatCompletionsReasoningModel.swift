@@ -43,7 +43,7 @@ public struct ChatCompletionsReasoningModel: ReasoningModel {
   /// The secret a settings entry names (`parameters.apiKey`), default Cerebras.
   public static func secretKey(for settings: ModelSettings) -> SecretKey {
     settings.parameter("apiKey").flatMap(SecretKey.init(rawValue:))
-      ?? (settings.provider == "openrouter" ? .openrouter : .cerebras)
+      ?? ProviderCatalog.info(settings.provider)?.secretKey ?? .openrouter
   }
 
   public init(

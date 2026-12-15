@@ -39,13 +39,16 @@ enum ModelFactory {
     }
   }
 
+  /// Any language-model provider of the catalog (Phase 8); the wire format decides the adapter.
   static func reasoning(_ model: ModelSettings, secrets: any SecretStore) throws -> any ReasoningModel {
-    switch model.provider {
-    case "anthropic": return try ClaudeReasoningModel(settings: model, apiKey: secrets.secret(.anthropic))
-    case "cerebras", "groq", "openrouter", "openai-compatible":
+    switch ProviderCatalog.info(model.provider)?.api {
+    case .anthropicMessages:
+      return try ClaudeReasoningModel(settings: model, apiKey: secrets.secret(.anthropic))
+    case .chatCompletions:
       return try ChatCompletionsReasoningModel(
         settings: model, apiKey: secrets.secret(ChatCompletionsReasoningModel.secretKey(for: model)))
-    default: throw Failure.unknownProvider(role: "reasoning", provider: model.provider)
+    case .jev, nil:
+      throw Failure.unknownProvider(role: "reasoning", provider: model.provider)
     }
   }
 }

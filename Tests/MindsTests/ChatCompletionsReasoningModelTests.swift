@@ -90,3 +90,25 @@ import Testing
     #expect(ChatCompletionsReasoningModel.usage(in: body) == .init(input: 300, cacheRead: 600, cacheWrite: 0, output: 300))
   }
 }
+
+/// Phase 8: model lists from a provider's models endpoint.
+@Suite struct ProviderModelsTests {
+  @Test func parsesSortsAndStripsGooglePrefix() async throws {
+    let body = Data(#"{"data":[{"id":"models/gemini-x"},{"id":"b"},{"id":"a"},{"id":"a"}]}"#.utf8)
+    let transport = FakeTransport(body: body)
+    let info = try #require(ProviderCatalog.info("google"))
+    let ids = try await ProviderModels.list(info, apiKey: "k", transport: transport)
+    #expect(ids == ["a", "b", "gemini-x"])
+    let request = try #require(await transport.requests.first)
+    #expect(request.headers["authorization"] == "Bearer k")
+  }
+
+  @Test func anthropicUsesApiKeyHeader() async throws {
+    let transport = FakeTransport(body: Data(#"{"data":[{"id":"claude-a"}]}"#.utf8))
+    let info = try #require(ProviderCatalog.info("anthropic"))
+    #expect(try await ProviderModels.list(info, apiKey: "k", transport: transport) == ["claude-a"])
+    let request = try #require(await transport.requests.first)
+    #expect(request.headers["x-api-key"] == "k")
+    #expect(request.url.query == "limit=1000")
+  }
+}

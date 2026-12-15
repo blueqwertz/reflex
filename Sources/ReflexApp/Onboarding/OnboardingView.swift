@@ -57,9 +57,15 @@ final class OnboardingModel {
     refresh()
   }
 
+  /// Jev and at least one language-model provider (Phase 8).
+  var hasLanguageModel: Bool {
+    ProviderCatalog.all.contains { $0.isLLM && keyPresent[$0.secretKey] == true }
+  }
+
   var canFinish: Bool {
     Permission.allCases.allSatisfy { !$0.isRequired || granted[$0] == true }
       && SecretKey.required.allSatisfy { keyPresent[$0] == true }
+      && hasLanguageModel
   }
 }
 
@@ -69,7 +75,7 @@ struct OnboardingView: View {
   var body: some View {
     VStack(alignment: .leading, spacing: 18) {
       Text("Reflex einrichten").font(.title2.bold())
-      Text("Reflex braucht drei Berechtigungen und zwei API-Schlüssel. Die Schlüssel liegen nur im Schlüsselbund dieses Macs.")
+      Text("Reflex braucht drei Berechtigungen, den Jev-Schlüssel und mindestens einen Sprachmodell-Anbieter. Verbinde so viele Anbieter wie du willst; in den Einstellungen wählst du dann pro Aufgabe ein Modell aus allen verbundenen. Die Schlüssel liegen nur im Schlüsselbund dieses Macs.")
         .foregroundStyle(.secondary)
         .fixedSize(horizontal: false, vertical: true)
 
@@ -82,10 +88,14 @@ struct OnboardingView: View {
         .padding(6)
       }
 
-      GroupBox("API-Schlüssel") {
+      GroupBox("Anbieter verbinden") {
         VStack(alignment: .leading, spacing: 12) {
-          ForEach(SecretKey.allCases, id: \.self) { key in
-            KeyRow(model: model, key: key)
+          ForEach(ProviderCatalog.all) { provider in
+            KeyRow(model: model, provider: provider)
+          }
+          if !model.hasLanguageModel {
+            Text("Mindestens einen Sprachmodell-Anbieter verbinden (z. B. Anthropic oder OpenRouter).")
+              .font(.caption).foregroundStyle(.secondary)
           }
           if let error = model.keyError {
             Text(error).font(.caption).foregroundStyle(.red)
@@ -134,7 +144,8 @@ private struct PermissionRow: View {
 
 private struct KeyRow: View {
   @Bindable var model: OnboardingModel
-  let key: SecretKey
+  let provider: ProviderInfo
+  var key: SecretKey { provider.secretKey }
 
   var body: some View {
     let present = model.keyPresent[key] == true
@@ -142,7 +153,12 @@ private struct KeyRow: View {
       Image(systemName: present ? "checkmark.circle.fill" : "key")
         .foregroundStyle(present ? .green : .secondary)
         .font(.title3)
-      Text(key.displayName).bold().frame(width: 150, alignment: .leading)
+      VStack(alignment: .leading, spacing: 1) {
+        Text(provider.displayName).bold()
+        Text(provider.isLLM ? (key.isRequired ? "Pflicht" : "Sprachmodelle") : "System 1, Pflicht")
+          .font(.caption2).foregroundStyle(.secondary)
+      }
+      .frame(width: 150, alignment: .leading)
       if present {
         Text("gespeichert").foregroundStyle(.secondary)
         Spacer()
@@ -155,6 +171,7 @@ private struct KeyRow: View {
         .textFieldStyle(.roundedBorder)
         .onSubmit { model.saveKey(key) }
         Button("Sichern") { model.saveKey(key) }
+        if let url = URL(string: provider.keyURL) { Link("Schlüssel holen", destination: url).font(.caption) }
       }
     }
   }

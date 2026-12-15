@@ -1,6 +1,7 @@
 import AppKit
 import InputUI
 @preconcurrency import KeyboardShortcuts
+import Minds
 import Observation
 import ReflexCore
 import SwiftUI
@@ -12,12 +13,38 @@ final class SettingsModel {
   var settings: ReflexSettings
   var thresholdModelId: String
   var saveError: String?
+  /// Providers with a key in the Keychain; only their models are offered (Phase 8).
+  var connected: Set<String>
+  var loadingProvider: String?
+  var loadMessage: String?
+  private let secrets: any SecretStore
   private let onSave: (ReflexSettings) throws -> Void
 
-  init(settings: ReflexSettings, onSave: @escaping (ReflexSettings) throws -> Void) {
+  init(settings: ReflexSettings, secrets: any SecretStore, onSave: @escaping (ReflexSettings) throws -> Void) {
     self.settings = settings
     self.thresholdModelId = settings.decision.modelId
+    self.secrets = secrets
+    self.connected = ProviderCatalog.connected(secrets)
     self.onSave = onSave
+  }
+
+  func refreshConnected() { connected = ProviderCatalog.connected(secrets) }
+
+  /// Loads the provider's model list into `knownModels` (saved with the settings).
+  func loadModels(_ provider: String) {
+    guard let info = ProviderCatalog.info(provider), let key = secrets.secret(info.secretKey) else { return }
+    loadingProvider = provider
+    loadMessage = nil
+    Task {
+      do {
+        let ids = try await ProviderModels.list(info, apiKey: key)
+        settings.knownModels[provider] = ids
+        loadMessage = "\(info.displayName): \(ids.count) Modelle geladen"
+      } catch {
+        loadMessage = "\(info.displayName): \(error)"
+      }
+      loadingProvider = nil
+    }
   }
 
   func save() {
@@ -63,6 +90,9 @@ struct SettingsView: View {
       .padding([.horizontal, .bottom])
     }
     .frame(width: 620, height: 520)
+    .onReceive(NotificationCenter.default.publisher(for: NSWindow.didBecomeKeyNotification)) { _ in
+      model.refreshConnected()
+    }
   }
 
   // MARK: Models
@@ -71,13 +101,22 @@ struct SettingsView: View {
     Form {
       modelPicker("Sprache", role: "speech", path: \.speech, template: ReflexSettings.defaultSpeech)
       modelPicker("System 1 (Entscheidung)", role: "decision", path: \.decision, template: ReflexSettings.defaultDecision)
-      plannerPicker
-      modelPicker("System 2 (Planen, Reparieren)", role: "reasoning", path: \.reasoning, template: ReflexSettings.defaultReasoning)
-      TextField("Modell-ID schneller Planer (frei)", text: Binding(
-        get: { model.settings.planner?.modelId ?? "" },
-        set: { if !$0.isEmpty { model.settings.planner?.modelId = $0 } }))
-      TextField("Modell-ID System 2 (frei)", text: $model.settings.reasoning.modelId)
       TextField("Modell-ID System 1 (frei)", text: $model.settings.decision.modelId)
+      ModelChooser(
+        title: "Schneller Planer", role: "planner", offLabel: "Aus (System 2 plant)", model: model,
+        selection: $model.settings.planner)
+      ModelChooser(
+        title: "System 2 (Planen, Reparieren)", role: "reasoning", offLabel: nil, model: model,
+        selection: Binding(get: { model.settings.reasoning }, set: { if let v = $0 { model.settings.reasoning = v } }))
+      ModelChooser(
+        title: "Schwierige Reparaturen", role: "reasoning", offLabel: "Aus (System 2 repariert)", model: model,
+        selection: $model.settings.reasoningDifficult)
+      if let message = model.loadMessage { Text(message).font(.caption).foregroundStyle(.secondary) }
+      Button("Verbundene Anbieter neu prüfen") { model.refreshConnected() }
+      if model.connected.filter({ ProviderCatalog.info($0)?.isLLM == true }).isEmpty {
+        Text("Kein Sprachmodell-Anbieter verbunden. Unter „API-Schlüssel…“ einen Anbieter verbinden.")
+          .font(.caption).foregroundStyle(.red)
+      }
       Picker("Sprache der Eingabe", selection: $model.settings.speechLanguage) {
         Text("Automatisch").tag(String?.none)
         Text("Deutsch").tag(String?.some("de"))
@@ -91,28 +130,6 @@ struct SettingsView: View {
       Toggle("Zeigen, welches System gerade arbeitet", isOn: $model.settings.showMindBadge)
     }
     .formStyle(.grouped)
-  }
-
-  /// The fast planner is optional ("Aus": System 2 plans every task).
-  private var plannerPicker: some View {
-    let current = model.settings.planner
-    let choices = model.settings.choices(for: "planner", current: current)
-    return Picker(
-      "Schneller Planer",
-      selection: Binding(
-        get: { current.map(ModelChoice.init) },
-        set: { choice in
-          guard let choice else {
-            model.settings.planner = nil
-            return
-          }
-          let base = model.settings.planner ?? ReflexSettings.defaultPlanner
-          model.settings.planner = base.switching(to: choice, template: ReflexSettings.plannerTemplates[choice.provider])
-        })
-    ) {
-      Text("Aus (System 2 plant)").tag(ModelChoice?.none)
-      ForEach(choices, id: \.self) { Text($0.description).tag(ModelChoice?.some($0)) }
-    }
   }
 
   private func modelPicker(
@@ -197,5 +214,77 @@ struct SettingsView: View {
       }
     }
     .formStyle(.grouped)
+  }
+}
+
+/// Provider and model for one role (Phase 8): the provider list holds the connected providers
+/// that can fill the role; the model id is free text with suggestions from the catalog and from
+/// the provider's loaded model list, filtered by what is typed.
+struct ModelChooser: View {
+  let title: String
+  let role: String
+  /// Label of the "off" entry; nil when the role must have a model.
+  let offLabel: String?
+  @Bindable var model: SettingsModel
+  @Binding var selection: ModelSettings?
+
+  private var providers: [ProviderInfo] {
+    ProviderCatalog.providers(for: role).filter { model.connected.contains($0.id) || $0.id == selection?.provider }
+  }
+
+  private var suggestions: [String] {
+    guard let current = selection else { return [] }
+    let all = model.settings.choices(for: role, current: nil, connected: [current.provider])
+      .filter { $0.provider == current.provider }.map(\.modelId)
+    let typed = current.modelId.lowercased()
+    let matches = all.contains(current.modelId) || typed.isEmpty ? all : all.filter { $0.lowercased().contains(typed) }
+    return Array(matches.prefix(40))
+  }
+
+  var body: some View {
+    Section(title) {
+      Picker("Anbieter", selection: Binding(
+        get: { selection?.provider },
+        set: { provider in
+          guard let provider else {
+            selection = nil
+            return
+          }
+          guard provider != selection?.provider else { return }
+          let first = ProviderCatalog.info(provider)?.suggestedModels[role]?.first
+            ?? model.settings.knownModels[provider]?.first ?? ""
+          if role == "planner", provider == ReflexSettings.defaultPlanner.provider {
+            selection = ReflexSettings.defaultPlanner
+          } else {
+            selection = ProviderCatalog.template(provider: provider, modelId: first, role: role)
+          }
+        })
+      ) {
+        if let offLabel { Text(offLabel).tag(String?.none) }
+        ForEach(providers) { Text($0.displayName).tag(String?.some($0.id)) }
+      }
+      if let current = selection {
+        HStack {
+          TextField("Modell-ID", text: Binding(
+            get: { current.modelId },
+            set: { selection?.modelId = $0.trimmingCharacters(in: .whitespaces) }))
+          Menu("Vorschläge") {
+            ForEach(suggestions, id: \.self) { id in Button(id) { selection?.modelId = id } }
+            if suggestions.isEmpty { Text("Keine – „Modelle laden“") }
+          }
+          .fixedSize()
+          if ProviderCatalog.info(current.provider)?.modelsEndpoint != nil {
+            Button(model.loadingProvider == current.provider ? "Lädt…" : "Modelle laden") {
+              model.loadModels(current.provider)
+            }
+            .disabled(model.loadingProvider != nil || !model.connected.contains(current.provider))
+          }
+        }
+        if !model.connected.contains(current.provider) {
+          Text("\(ProviderCatalog.info(current.provider)?.displayName ?? current.provider) ist nicht verbunden.")
+            .font(.caption).foregroundStyle(.red)
+        }
+      }
+    }
   }
 }

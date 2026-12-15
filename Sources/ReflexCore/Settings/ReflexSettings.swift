@@ -18,6 +18,8 @@ public struct ReflexSettings: Codable, Sendable, Equatable {
 
   /// Models the settings window offers per role (configuration, not code; §11 rule 4).
   public var offeredModels: [String: [String]]
+  /// Model ids loaded from a provider's model list, per provider id (Phase 8).
+  public var knownModels: [String: [String]]
 
   /// Thresholds per decision-model id; `default` applies to ids without an entry.
   public var thresholdsByModel: [String: EscalationThresholds]
@@ -62,6 +64,7 @@ public struct ReflexSettings: Codable, Sendable, Equatable {
     reasoning: ModelSettings = Self.defaultReasoning,
     reasoningDifficult: ModelSettings? = Self.defaultReasoningDifficult,
     offeredModels: [String: [String]] = Self.defaultOfferedModels,
+    knownModels: [String: [String]] = [:],
     thresholdsByModel: [String: EscalationThresholds] = ["default": .startValues],
     speechLanguage: String? = "de",
     speechMode: TranscriptionMode = .clean,
@@ -86,6 +89,7 @@ public struct ReflexSettings: Codable, Sendable, Equatable {
     self.reasoning = reasoning
     self.reasoningDifficult = reasoningDifficult
     self.offeredModels = offeredModels
+    self.knownModels = knownModels
     self.thresholdsByModel = thresholdsByModel
     self.speechLanguage = speechLanguage
     self.speechMode = speechMode
@@ -132,17 +136,6 @@ public struct ReflexSettings: Codable, Sendable, Equatable {
       "maxTokens": "4096", "timeoutSeconds": "15", "reasoningEffort": "none", "retries": "1",
       "providerOrder": "fireworks/ultrafast,particle-ai/us/fast,modal/fast", "requireParameters": "true",
     ])
-  /// Endpoint and parameters per provider when the planner switches provider in the settings.
-  public static let plannerTemplates: [String: ModelSettings] = [
-    "openrouter": defaultPlanner,
-    "cerebras": ModelSettings(
-      provider: "cerebras", modelId: "qwen-3.8-27b", endpoint: "https://api.cerebras.ai/v1/chat/completions",
-      parameters: ["maxTokens": "4096", "timeoutSeconds": "15", "reasoningEffort": "none", "retries": "1"]),
-    "anthropic": ModelSettings(
-      provider: "anthropic", modelId: "claude-haiku-5-5", endpoint: "https://api.anthropic.com/v1/messages",
-      parameters: ["maxTokens": "4096", "timeoutSeconds": "30", "anthropicVersion": "2026-10-21", "effort": "low"]),
-  ]
-
   public static let defaultReasoningDifficult = ModelSettings(
     provider: "anthropic", modelId: "claude-opus-5-5",
     endpoint: "https://api.anthropic.com/v1/messages",
@@ -167,7 +160,7 @@ public struct ReflexSettings: Codable, Sendable, Equatable {
 
 extension ReflexSettings {
   private enum CodingKeys: String, CodingKey {
-    case speech, speechCommit, decision, planner, reasoning, reasoningDifficult, offeredModels
+    case speech, speechCommit, decision, planner, reasoning, reasoningDifficult, offeredModels, knownModels
     case thresholdsByModel, speechLanguage, speechMode, live, editBeforeSend, blockedApps
     case sendScreenshots, logImages, planScreenshot, planCache, showMindBadge, language, maxStepsPerTask, maxRepairsPerTask
     case settleDelay, maxCandidates
@@ -187,6 +180,7 @@ extension ReflexSettings {
       c.contains(.reasoningDifficult)
       ? try c.decodeIfPresent(ModelSettings.self, forKey: .reasoningDifficult) : d.reasoningDifficult
     offeredModels = try c.decodeIfPresent([String: [String]].self, forKey: .offeredModels) ?? d.offeredModels
+    knownModels = try c.decodeIfPresent([String: [String]].self, forKey: .knownModels) ?? [:]
     // Roles added later get their offers even when an older file stored the dictionary.
     for (role, offers) in d.offeredModels where offeredModels[role] == nil { offeredModels[role] = offers }
     thresholdsByModel =

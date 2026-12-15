@@ -9,6 +9,9 @@ public enum SecretKey: String, Sendable, CaseIterable {
   case cerebras = "CEREBRAS_API_KEY"
   /// Fast planner via OpenRouter (Phase 7, default). Optional like Cerebras.
   case openrouter = "OPENROUTER_API_KEY"
+  case openai = "OPENAI_API_KEY"
+  case google = "GEMINI_API_KEY"
+  case groq = "GROQ_API_KEY"
 
   public var displayName: String {
     switch self {
@@ -16,11 +19,15 @@ public enum SecretKey: String, Sendable, CaseIterable {
     case .typesafe: "TypeSafe (Jev)"
     case .cerebras: "Cerebras (schneller Planer, optional)"
     case .openrouter: "OpenRouter (schneller Planer, optional)"
+    case .openai: "OpenAI"
+    case .google: "Google (Gemini)"
+    case .groq: "Groq"
     }
   }
 
-  /// Keys the onboarding insists on.
-  public var isRequired: Bool { self != .cerebras && self != .openrouter }
+  /// Keys the onboarding insists on. Besides Jev, at least one language-model provider must be
+  /// connected (`ProviderCatalog`), whichever it is.
+  public var isRequired: Bool { self == .typesafe }
   public static var required: [SecretKey] { allCases.filter(\.isRequired) }
 }
 
