@@ -31,4 +31,18 @@ enum ModelFactory {
     let commit = try settings.speechCommit.map { try speech($0, language: settings.speechLanguage) }
     return commit == nil ? partial : SpeechRouter(partial: partial, commit: commit)
   }
+
+  static func decision(_ model: ModelSettings, secrets: any SecretStore) throws -> any DecisionModel {
+    switch model.provider {
+    case "typesafe": return try JevDecisionModel(settings: model, apiKey: secrets.secret(.typesafe))
+    default: throw Failure.unknownProvider(role: "decision", provider: model.provider)
+    }
+  }
+
+  static func reasoning(_ model: ModelSettings, secrets: any SecretStore) throws -> any ReasoningModel {
+    switch model.provider {
+    case "anthropic": return try ClaudeReasoningModel(settings: model, apiKey: secrets.secret(.anthropic))
+    default: throw Failure.unknownProvider(role: "reasoning", provider: model.provider)
+    }
+  }
 }

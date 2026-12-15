@@ -27,6 +27,8 @@ final class AppController {
   var currentTask: Task<Void, Never>?
   /// Hooks set by the voice pipeline (`AppController+Voice.swift`).
   var voice: VoiceInput?
+  /// Driver, perception and actuation, created on the first task (`AppController+Task.swift`).
+  var pipeline: Pipeline?
 
   init() {
     settings = settingsStore.load()

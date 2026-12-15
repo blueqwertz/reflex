@@ -1,12 +1,117 @@
+import Actuation
+import DriverHost
+import Foundation
+import OverlayUI
+import Perception
 import ReflexCore
 
-// Task pipeline. Filled in by steps 4.4 (orchestrator) and 5.1 (System 2).
+/// The long-lived, model-independent half of the task pipeline. Models are built per task, so
+/// changed settings or keys apply to the next task without a restart.
+struct Pipeline {
+  let driver: DriverService
+  let perceiver: LivePerceiver
+  let actuator: LiveActuator
+  let log: DecisionLog
+}
+
 extension AppController {
+  /// Plans with System 2 and executes (§6.3).
   func startTask(_ request: String) {
-    presenter.show(AgentStatus(phase: .failed, activity: "Noch nicht verdrahtet", target: request))
+    launch(request) { orchestrator in await orchestrator.run(request: request) }
   }
 
-  func runNotesDemo() {}
+  /// Phase 4 acceptance (4.5): the Notes task with a fixed plan, System 1 only.
+  func runNotesDemo() {
+    launch("Notizen-Demo") { orchestrator in
+      await orchestrator.run(plan: Self.notesPlan, request: "Neue Notiz mit dem Text „Reflex-Test“")
+    }
+  }
 
-  func shutdownPipeline() {}
+  func shutdownPipeline() {
+    guard let driver = pipeline?.driver else { return }
+    pipeline = nil
+    Task { await driver.stop() }
+  }
+
+  // MARK: Private
+
+  private func launch(_ label: String, _ body: @escaping @Sendable (Orchestrator) async -> TaskResult) {
+    guard currentTask == nil else { return }
+    let orchestrator: Orchestrator
+    do {
+      orchestrator = try makeOrchestrator()
+    } catch {
+      log.error("task setup failed: \(String(describing: error))")
+      presenter.show(AgentStatus(phase: .failed, activity: "Einrichtung unvollständig", target: "\(error)"))
+      return
+    }
+    presenter.show(AgentStatus(phase: .planning, activity: StatusText(language: settings.language).planning, target: label, mind: .system2))
+    currentTask = Task { [weak self] in
+      let result = await body(orchestrator)
+      self?.taskFinished(result)
+    }
+  }
+
+  private func taskFinished(_ result: TaskResult) {
+    currentTask = nil
+    let s = result.stats
+    log.notice(
+      "task \(result.outcome.label): \(String(format: "%.1f", s.durationSeconds)) s, \(s.decisionCalls) decision / \(s.reasoningCalls) reasoning calls, escalations \(s.escalations)")
+  }
+
+  private func makeOrchestrator() throws -> Orchestrator {
+    let settings = self.settings
+    let pipeline = try self.pipeline ?? makePipeline(settings)
+    self.pipeline = pipeline
+    let decision = try ModelFactory.decision(settings.decision, secrets: secrets)
+    // Without an Anthropic key, handwritten plans still run (System 1 only).
+    var reasoning: (any ReasoningModel)?
+    do {
+      reasoning = try ModelFactory.reasoning(settings.reasoning, secrets: secrets)
+    } catch {
+      log.notice("System 2 unavailable, fixed plans only: \(String(describing: error))")
+    }
+    let difficult: (any ReasoningModel)? = settings.reasoningDifficult.flatMap {
+      try? ModelFactory.reasoning($0, secrets: secrets)
+    }
+    return Orchestrator(
+      dependencies: Orchestrator.Dependencies(
+        perceiver: pipeline.perceiver, candidates: CandidateBuilder(), actuator: pipeline.actuator,
+        decision: decision, reasoning: reasoning, difficultReasoning: difficult, presenter: presenter,
+        log: pipeline.log, ownPid: Int(ProcessInfo.processInfo.processIdentifier)),
+      settings: settings)
+  }
+
+  private func makePipeline(_ settings: ReflexSettings) throws -> Pipeline {
+    guard let executable = DriverLaunch.bundled() else { throw PipelineError.driverMissing }
+    let logs = SettingsStore.supportDirectory.appendingPathComponent("Logs")
+    try? FileManager.default.createDirectory(at: logs, withIntermediateDirectories: true)
+    let driver = DriverService(executable: executable, logFile: logs.appendingPathComponent("driver.log"))
+    return Pipeline(
+      driver: driver,
+      perceiver: LivePerceiver(driver: driver, blockedBundleIds: settings.blockedApps),
+      actuator: LiveActuator(driver: driver),
+      log: DecisionLog(directory: logs, saveImages: settings.logImages))
+  }
+
+  enum PipelineError: Error, CustomStringConvertible {
+    case driverMissing
+    var description: String { "reflex-driver fehlt im App-Bundle" }
+  }
+
+  static let notesPlan = Plan(
+    goal: "Neue Notiz mit dem Text „Reflex-Test“",
+    steps: [
+      Step(
+        id: "open", intent: "Notizen öffnen", action: .openApp(bundleId: "com.apple.Notes"),
+        postcondition: "Das Fenster der App Notizen ist vorne."),
+      Step(
+        id: "new", intent: "Neue Notiz anlegen", action: .key("cmd+n"),
+        precondition: "Die App Notizen ist vorne.", postcondition: "Eine neue, leere Notiz ist geöffnet.",
+        risk: .reversible),
+      Step(
+        id: "type", intent: "Text eingeben", action: .type("Reflex-Test"),
+        target: TargetSpec(description: "Der Textbereich der neuen Notiz", roleHint: "AXTextArea"),
+        postcondition: "Die Notiz enthält den Text „Reflex-Test“.", risk: .reversible),
+    ])
 }
