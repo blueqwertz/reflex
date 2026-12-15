@@ -44,6 +44,29 @@ public final class StatusPillPanel: NSPanel {
     host.sizingOptions = [.preferredContentSize]
     hosting = host
     contentView = host.view
+    // The hosting controller resizes the panel from its left edge when the text changes width;
+    // re-center horizontally after every resize (origin only, so this does not loop).
+    resizeObserver = NotificationCenter.default.addObserver(
+      forName: NSWindow.didResizeNotification, object: self, queue: .main
+    ) { [weak self] _ in
+      MainActor.assumeIsolated { self?.recenter() }
+    }
+  }
+
+  nonisolated(unsafe) private var resizeObserver: NSObjectProtocol?
+
+  deinit {
+    if let resizeObserver { NotificationCenter.default.removeObserver(resizeObserver) }
+  }
+
+  private func recenter() {
+    let screen = self.screen ?? NSScreen.main
+    guard let screen else { return }
+    let visible = screen.visibleFrame
+    let origin = NSPoint(x: (visible.midX - frame.width / 2).rounded(), y: visible.maxY - frame.height - 8)
+    if abs(origin.x - frame.origin.x) > 0.5 || abs(origin.y - frame.origin.y) > 0.5 {
+      setFrameOrigin(origin)
+    }
   }
 
   private var hosting: NSHostingController<StatusPillView>?
