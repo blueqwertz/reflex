@@ -53,14 +53,18 @@ public actor Orchestrator {
     public var planCache: PlanCache?
     /// Our own process id: its windows and elements are never candidates (§8.3).
     public var ownPid: Int?
+    /// Notes from earlier tasks: read into planning and repair prompts, written when a repair
+    /// taught something or the user asked to remember a fact. Nil: no memory.
+    public var memory: AgentMemory?
 
     public init(
       perceiver: any Perceiver, candidates: any CandidateBuilding, actuator: any Actuator,
       decision: any DecisionModel, reasoning: (any ReasoningModel)? = nil,
       difficultReasoning: (any ReasoningModel)? = nil, presenter: any AgentPresenter,
       log: DecisionLog? = nil, ownPid: Int? = nil, planner: (any ReasoningModel)? = nil,
-      planCache: PlanCache? = nil
+      planCache: PlanCache? = nil, memory: AgentMemory? = nil
     ) {
+      self.memory = memory
       self.planner = planner
       self.planCache = planCache
       self.perceiver = perceiver
@@ -88,6 +92,10 @@ public actor Orchestrator {
   private var stats = TaskStats()
   private var currentApp: AppRef?
   private var lastDecisionSummary: [String] = []
+  /// Facts the user asked to remember (saved unless the task was stopped) and lessons from
+  /// repairs (saved only when the task succeeds).
+  private var noteRequests: [String] = []
+  private var lessons: [String] = []
   /// Context captured when the panel opened (Phase 7), used if still fresh and the same app is
   /// in front.
   private var prefetched: (context: ReasoningContext, at: ContinuousClock.Instant, pid: Int?)?
@@ -129,6 +137,7 @@ public actor Orchestrator {
       let context = try await planningContext(front: front)
       let plan = try await makePlan(request: request, context: context)
       try plan.validate()
+      noteRequests = (plan.remember ?? []).filter { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
       let result = await execute(plan: plan, request: request, started: started)
       if settings.planCache, result.outcome == .succeeded, result.stats.escalations.isEmpty {
         await deps.planCache?.store(plan, for: key)
@@ -169,6 +178,8 @@ public actor Orchestrator {
     if let p = prefetched, ContinuousClock.now - p.at < Self.prefetchMaxAge, p.pid == front?.pid {
       var context = p.context
       context.now = Date()
+      // The prefetch ran before the request was known; pick the notes for it now.
+      context.memories = await memoryNotes(app: context.frontmostApp)
       logger.info("planning context from prefetch")
       return context
     }
@@ -223,6 +234,8 @@ public actor Orchestrator {
     stats = TaskStats(request: request)
     currentApp = nil
     lastDecisionSummary = []
+    noteRequests = []
+    lessons = []
   }
 
   private func execute(plan initial: Plan, request: String, started: ContinuousClock.Instant) async -> TaskResult {
@@ -273,6 +286,7 @@ public actor Orchestrator {
           try patch.validate(against: plan)
           switch patch.decision {
           case .patch:
+            if let lesson = patch.lesson { lessons.append(lesson) }
             // Steps before the cut stay; execution resumes at the first replaced position.
             let from = patch.fromStepId ?? step.id
             let cut = plan.steps.firstIndex { $0.id == from } ?? index
@@ -302,9 +316,10 @@ public actor Orchestrator {
     stats.succeeded = outcome == .succeeded
     stats.outcome = outcome.label
     await logEntry(.task, detail: outcome.label, stats: stats)
+    let noted = await saveNotes(outcome)
     let status: AgentStatus =
       switch outcome {
-      case .succeeded: AgentStatus(phase: .done, activity: text.done)
+      case .succeeded: AgentStatus(phase: .done, activity: text.done, target: noted > 0 ? text.remembered : nil)
       case .stopped: AgentStatus(phase: .stopped, activity: text.stopped)
       case .declined: AgentStatus(phase: .stopped, activity: text.declined)
       case .failed(let why): AgentStatus(phase: .failed, activity: text.failed, target: why)
@@ -425,13 +440,13 @@ public actor Orchestrator {
       // Act.
       try Task.checkCancellation()
       await deps.presenter.update(AgentStatus(phase: .acting, activity: text.activity(for: step.action), target: text.target(for: step, resolved: target), mind: .system1))
-      if let point = target.centerPoint { await deps.presenter.pointAt(point, click: false) }
+      if let point = target.centerPoint { await deps.presenter.pointAt(point, click: false, windowId: observation.windowId) }
       var outcomeUnknown = false
       do {
         let report = try await deps.actuator.execute(
           ActionCommand(action: step.action, app: app, windowId: observation.windowId, target: target))
         await logEntry(.action, stepId: step.id, detail: "\(step.action.kind.rawValue) via \(report.route)")
-        if let point = target.centerPoint { await deps.presenter.pointAt(point, click: true) }
+        if let point = target.centerPoint { await deps.presenter.pointAt(point, click: true, windowId: observation.windowId) }
       } catch let error as ActuationError {
         await logEntry(.action, stepId: step.id, reason: "error", detail: error.description)
         if error.mayHaveDispatched {
@@ -560,6 +575,7 @@ public actor Orchestrator {
     let apps = await deps.perceiver.runningAppNames()
     var context = ReasoningContext(
       frontmostApp: front?.displayName, runningApps: apps, locale: settings.language)
+    context.memories = await memoryNotes(app: front?.displayName)
     guard let front, front.pid != deps.ownPid else { return context }
     let observation = try await deps.perceiver.observe(front, includeScreenshot: includeScreenshot && settings.sendScreenshots)
     guard !observation.blocked else { return context }
@@ -567,6 +583,27 @@ public actor Orchestrator {
     context.visibleElements = observation.snapshot.map { deps.candidates.outline(of: $0, excludingPid: deps.ownPid, limit: 80) } ?? []
     context.screenshot = observation.screenshot?.image
     return context
+  }
+
+  /// The memory's notes for the current request (empty before a request is known).
+  private func memoryNotes(app: String?) async -> [String] {
+    guard let memory = deps.memory, !stats.request.isEmpty else { return [] }
+    return await memory.relevant(to: stats.request, app: app)
+  }
+
+  /// Writes what this task taught to the memory. Returns the number of new notes.
+  private func saveNotes(_ outcome: TaskOutcome) async -> Int {
+    guard let memory = deps.memory else { return 0 }
+    var texts: [String] = []
+    if outcome != .stopped { texts += noteRequests }
+    if outcome == .succeeded { texts += lessons }
+    var added = 0
+    for text in texts where await memory.add(text, app: currentApp?.displayName) {
+      added += 1
+      logger.notice("remembered a note (\(text.count) characters)")
+      await logEntry(.reasoning, reason: "remembered", detail: text)
+    }
+    return added
   }
 
   private func logEntry(

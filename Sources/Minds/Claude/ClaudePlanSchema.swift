@@ -66,6 +66,10 @@ enum ClaudePlanSchema {
   static let plan: JSONValue = object([
     "goal": string("The user's goal in one sentence, in the user's language."),
     "steps": ["type": "array", "items": step, "description": "The steps in order."],
+    "remember": [
+      "type": "array", "items": ["type": "string"],
+      "description": "Facts to keep for later tasks that the user stated in this request (\"merk dir …\", a standing preference, what a name refers to), one short sentence each in the user's language. Usually empty.",
+    ],
   ])
 
   // Strict tool use allows at most 16 union-typed parameters per request. A step already carries
@@ -77,6 +81,7 @@ enum ClaudePlanSchema {
     "steps": ["type": "array", "items": step, "description": "patch: the new steps from fromStepId on; empty otherwise."],
     "question": string("ask: the question for the user, in the user's language; empty otherwise."),
     "reason": string("Why, in one sentence, in the user's language."),
+    "lesson": string("patch: if the failure came from a wrong assumption that would happen again (which app or website a name means, where a control sits in this app, a shortcut or menu that does not exist here), one short sentence for future plans, in the user's language, naming the app, e.g. \"Canvas WU ist die Website canvas.wu.ac.at im Browser, nicht die App Canvas.\" Empty for one-off causes such as slow loading or a popup, and for ask and abort."),
   ])
 
   /// Maps the plain patch fields back to optionals (empty string or list = not set).
@@ -89,6 +94,7 @@ enum ClaudePlanSchema {
     p.fromStepId = clean(p.fromStepId)
     p.question = clean(p.question)
     p.reason = clean(p.reason)
+    p.lesson = p.decision == .patch ? clean(p.lesson) : nil
     if p.steps?.isEmpty == true { p.steps = nil }
     return p
   }
@@ -148,6 +154,8 @@ enum ClaudePlanSchema {
     guess its content.
     - Write intent, goal, question and reason in the user's language. Keep intents and \
     conditions short.
+    - "Notes from earlier tasks" are what Reflex learned on this Mac. Follow them: they \
+    override your own guess about which app, website or control the user means.
     """
 
   static func contextLines(_ context: ReasoningContext, maxElements: Int = 120) -> [String] {
@@ -156,6 +164,10 @@ enum ClaudePlanSchema {
     lines.append("Now: \(ISO8601DateFormatter().string(from: context.now))")
     if let app = context.frontmostApp { lines.append("Frontmost app: \(app)") }
     if let title = context.windowTitle { lines.append("Window: \(title)") }
+    if !context.memories.isEmpty {
+      lines.append("Notes from earlier tasks:")
+      lines += context.memories.map { "- \($0)" }
+    }
     if !context.runningApps.isEmpty { lines.append("Running apps: \(context.runningApps.joined(separator: ", "))") }
     if !context.visibleElements.isEmpty {
       lines.append("Visible elements:")

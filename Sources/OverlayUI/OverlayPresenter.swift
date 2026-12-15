@@ -47,14 +47,29 @@ public final class OverlayPresenter: AgentPresenter {
     }
   }
 
-  public func pointAt(_ point: DriverPoint, click: Bool) async {
+  public func pointAt(_ point: DriverPoint, click: Bool, windowId: Int?) async {
     guard cursorEnabled else { return }
     let p = CGPoint(x: point.x, y: point.y)
+    let window = windowId.flatMap(Self.cursorWindow)
     if click {
-      VirtualCursor.click(at: p)
+      VirtualCursor.click(at: p, in: window)
     } else {
-      VirtualCursor.move(to: p)
+      VirtualCursor.move(to: p, in: window)
     }
+  }
+
+  /// The target window's layer and frame from the window server, so the cursor orders itself
+  /// directly above that window (also when its app is in the background) and follows it if it
+  /// moves. Nil when the window is gone: the cursor then floats above everything.
+  private static func cursorWindow(_ windowId: Int) -> VirtualCursor.Window? {
+    guard windowId > 0,
+      let info = CGWindowListCopyWindowInfo([.optionIncludingWindow], CGWindowID(windowId)) as? [[String: Any]],
+      let entry = info.first
+    else { return nil }
+    let layer = entry[kCGWindowLayer as String] as? Int ?? 0
+    let bounds = (entry[kCGWindowBounds as String] as? NSDictionary)
+      .flatMap { CGRect(dictionaryRepresentation: $0 as CFDictionary) }
+    return VirtualCursor.Window(windowID: CGWindowID(windowId), layer: layer, bounds: bounds)
   }
 
   // MARK: Control

@@ -33,6 +33,8 @@ final class AppController {
   var prepared: (orchestrator: Orchestrator, at: Date)?
   /// Plans that ran through, reused for the same request in the same app (Phase 7).
   let planCache = PlanCache(url: PlanCache.defaultURL)
+  /// What the agent learned in earlier tasks (repairs, "merk dir …").
+  let memory = AgentMemory(url: AgentMemory.defaultURL)
   let windows = WindowRegistry()
 
   init() {

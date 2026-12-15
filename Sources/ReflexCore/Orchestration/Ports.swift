@@ -205,6 +205,8 @@ public protocol AgentPresenter: Sendable {
   func update(_ status: AgentStatus) async
   /// Ask the user to confirm a risky step. Returns false on cancel or stop.
   func confirm(_ prompt: String) async -> Bool
-  /// Move the virtual cursor to a global point; `click` plays the click animation.
-  func pointAt(_ point: DriverPoint, click: Bool) async
+  /// Move the virtual cursor to a global point; `click` plays the click animation. `windowId` is
+  /// the target window (CGWindowID): the cursor stacks just above it, so it stays visible on a
+  /// background app's window without floating over the windows in front of it.
+  func pointAt(_ point: DriverPoint, click: Bool, windowId: Int?) async
 }

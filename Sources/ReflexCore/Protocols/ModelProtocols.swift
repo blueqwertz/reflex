@@ -99,12 +99,15 @@ public struct ReasoningContext: Sendable, Equatable {
   public var screenshot: ImageAsset?
   public var locale: String
   public var now: Date
+  /// Notes from earlier tasks (the agent's memory) that may apply to this request.
+  public var memories: [String]
 
   public init(
     frontmostApp: String? = nil, windowTitle: String? = nil, runningApps: [String] = [],
     visibleElements: [String] = [], screenshot: ImageAsset? = nil, locale: String = "de_DE",
-    now: Date = Date()
+    now: Date = Date(), memories: [String] = []
   ) {
+    self.memories = memories
     self.frontmostApp = frontmostApp
     self.windowTitle = windowTitle
     self.runningApps = runningApps

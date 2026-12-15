@@ -344,8 +344,9 @@ func loadReferenceCursorWindowImage() -> NSImage? {
 //   the cursor slows down, so it always points up-left when it clicks.
 enum OpenAraGlyph {
     static let resourceName = "openara-cursor-graphite-256"
-    /// Drawn size in points (OpenAra draws its 256 px art into 88 pt).
-    static let drawSize = CGSize(width: 88, height: 88)
+    /// Drawn size in points. OpenAra draws its 256 px art into 88 pt; REFLEX PATCH: 66 pt, a
+    /// quarter smaller, so the cursor sits closer to the size of the system pointer.
+    static let drawSize = CGSize(width: 66, height: 66)
     /// Tip in the 256 px artwork, top-left origin.
     static let artworkTip = CGPoint(x: 91, y: 88)
     static let artworkSize: CGFloat = 256
@@ -370,6 +371,12 @@ enum OpenAraGlyph {
         context.rotate(by: rotation)
         context.scaleBy(x: pulse, y: pulse)
         context.translateBy(x: -anchor.x, y: -anchor.y)
+        // REFLEX PATCH: a light drop shadow (the artwork has none) so the cursor lifts off
+        // light and busy backgrounds. It deepens a little during the click pulse.
+        context.setShadow(
+            offset: CGSize(width: 0, height: -1.5 - clickProgress * 0.5),
+            blur: 4 + clickProgress * 2,
+            color: NSColor.black.withAlphaComponent(0.28).cgColor)
         image.draw(in: rect, from: .zero, operation: .sourceOver, fraction: 1)
         context.restoreGState()
     }

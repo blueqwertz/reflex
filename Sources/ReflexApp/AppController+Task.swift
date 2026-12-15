@@ -105,7 +105,7 @@ extension AppController {
         perceiver: pipeline.perceiver, candidates: CandidateBuilder(), actuator: pipeline.actuator,
         decision: decision, reasoning: reasoning, difficultReasoning: difficult, presenter: presenter,
         log: pipeline.log, ownPid: Int(ProcessInfo.processInfo.processIdentifier), planner: planner,
-        planCache: planCache),
+        planCache: planCache, memory: settings.memory ? memory : nil),
       settings: settings)
   }
 

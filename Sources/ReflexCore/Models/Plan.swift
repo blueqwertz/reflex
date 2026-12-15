@@ -5,10 +5,14 @@ import Foundation
 public struct Plan: Codable, Sendable, Equatable {
   public var goal: String
   public var steps: [Step]
+  /// Facts the user asked Reflex to keep for later tasks ("merk dir …"); saved to the agent's
+  /// memory when the task ends. Nil or empty in most plans.
+  public var remember: [String]?
 
-  public init(goal: String, steps: [Step]) {
+  public init(goal: String, steps: [Step], remember: [String]? = nil) {
     self.goal = goal
     self.steps = steps
+    self.remember = remember
   }
 }
 
@@ -189,7 +193,8 @@ public enum PlanValidationError: Error, Equatable, Sendable, CustomStringConvert
 extension Plan {
   /// Structural checks a model's output must pass before we run it.
   public func validate() throws(PlanValidationError) {
-    guard !steps.isEmpty else { throw .empty }
+    // A plan may only note something ("merk dir, dass …") and do nothing else.
+    guard !steps.isEmpty || !(remember ?? []).isEmpty else { throw .empty }
     var seen = Set<String>()
     for step in steps {
       guard seen.insert(step.id).inserted else { throw .duplicateStepId(step.id) }
@@ -216,16 +221,20 @@ public struct PlanPatch: Codable, Sendable, Equatable {
   public var steps: [Step]?
   public var question: String?
   public var reason: String?
+  /// What the failure taught that will matter again (which app a name means, where a control
+  /// is). Saved to the agent's memory once the task succeeds with this patch.
+  public var lesson: String?
 
   public init(
     decision: Decision, fromStepId: String? = nil, steps: [Step]? = nil, question: String? = nil,
-    reason: String? = nil
+    reason: String? = nil, lesson: String? = nil
   ) {
     self.decision = decision
     self.fromStepId = fromStepId
     self.steps = steps
     self.question = question
     self.reason = reason
+    self.lesson = lesson
   }
 
   public func validate(against plan: Plan) throws(PlanValidationError) {

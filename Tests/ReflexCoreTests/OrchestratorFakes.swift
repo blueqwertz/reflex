@@ -164,7 +164,7 @@ actor RecordingPresenter: AgentPresenter {
     prompts.append(prompt)
     return confirmAnswer
   }
-  func pointAt(_ point: DriverPoint, click: Bool) async { points.append((point, click)) }
+  func pointAt(_ point: DriverPoint, click: Bool, windowId: Int?) async { points.append((point, click)) }
   var clicks: Int { points.filter(\.1).count }
 }
 
@@ -195,7 +195,8 @@ struct Harness {
     decision: ScriptedDecision = ScriptedDecision(), reasoning: FakeReasoning? = nil,
     difficultReasoning: FakeReasoning? = nil,
     presenter: RecordingPresenter = RecordingPresenter(), settings: ReflexSettings = ReflexSettings(),
-    log: DecisionLog? = nil, planner: (any ReasoningModel)? = nil, planCache: PlanCache? = nil
+    log: DecisionLog? = nil, planner: (any ReasoningModel)? = nil, planCache: PlanCache? = nil,
+    memory: AgentMemory? = nil
   ) {
     self.perceiver = perceiver
     self.actuator = actuator
@@ -206,7 +207,7 @@ struct Harness {
       dependencies: Orchestrator.Dependencies(
         perceiver: perceiver, candidates: SimpleCandidates(), actuator: actuator, decision: decision,
         reasoning: reasoning, difficultReasoning: difficultReasoning, presenter: presenter, log: log,
-        ownPid: 1, planner: planner, planCache: planCache),
+        ownPid: 1, planner: planner, planCache: planCache, memory: memory),
       settings: settings, sleep: { _ in })
   }
 }

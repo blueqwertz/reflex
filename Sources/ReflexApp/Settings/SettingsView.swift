@@ -17,18 +17,46 @@ final class SettingsModel {
   var connected: Set<String>
   var loadingProvider: String?
   var loadMessage: String?
+  /// The agent's notes, shown in the Gedächtnis tab.
+  var notes: [AgentMemory.Note] = []
   private let secrets: any SecretStore
+  private let memory: AgentMemory?
   private let onSave: (ReflexSettings) throws -> Void
 
-  init(settings: ReflexSettings, secrets: any SecretStore, onSave: @escaping (ReflexSettings) throws -> Void) {
+  init(
+    settings: ReflexSettings, secrets: any SecretStore, memory: AgentMemory? = nil,
+    onSave: @escaping (ReflexSettings) throws -> Void
+  ) {
     self.settings = settings
     self.thresholdModelId = settings.decision.modelId
     self.secrets = secrets
+    self.memory = memory
     self.connected = ProviderCatalog.connected(secrets)
     self.onSave = onSave
   }
 
   func refreshConnected() { connected = ProviderCatalog.connected(secrets) }
+
+  func loadNotes() {
+    guard let memory else { return }
+    Task { notes = await memory.all() }
+  }
+
+  func deleteNote(_ id: UUID) {
+    guard let memory else { return }
+    Task {
+      await memory.remove(id: id)
+      notes = await memory.all()
+    }
+  }
+
+  func deleteAllNotes() {
+    guard let memory else { return }
+    Task {
+      await memory.removeAll()
+      notes = []
+    }
+  }
 
   /// Loads the provider's model list into `knownModels` (saved with the settings).
   func loadModels(_ provider: String) {
@@ -79,6 +107,7 @@ struct SettingsView: View {
         shortcutsTab.tabItem { Text("Kurzbefehle") }
         thresholdsTab.tabItem { Text("Schwellen") }
         privacyTab.tabItem { Text("Datenschutz") }
+        memoryTab.tabItem { Text("Gedächtnis") }
       }
       .padding()
       HStack {
@@ -183,6 +212,37 @@ struct SettingsView: View {
       Slider(value: Binding(get: { model.thresholds[keyPath: path] }, set: { model.thresholds[keyPath: path] = $0 }), in: 0...1)
       Text(String(format: "%.2f", model.thresholds[keyPath: path])).monospacedDigit().frame(width: 40)
     }
+  }
+
+  // MARK: Memory
+
+  private var memoryTab: some View {
+    Form {
+      Toggle("Aus Korrekturen lernen und Notizen in spätere Aufgaben mitgeben", isOn: $model.settings.memory)
+      Text("Reflex merkt sich, was nach einem Fehlversuch funktioniert hat, und was du ihm mit „merk dir …“ sagst.")
+        .font(.caption).foregroundStyle(.secondary)
+      Section("Notizen (\(model.notes.count))") {
+        if model.notes.isEmpty {
+          Text("Noch nichts gemerkt.").foregroundStyle(.secondary)
+        }
+        ForEach(model.notes) { note in
+          HStack(alignment: .firstTextBaseline) {
+            VStack(alignment: .leading, spacing: 2) {
+              Text(note.text)
+              Text([note.app, note.created.formatted(date: .abbreviated, time: .shortened)].compactMap { $0 }.joined(separator: " · "))
+                .font(.caption).foregroundStyle(.secondary)
+            }
+            Spacer()
+            Button("Löschen") { model.deleteNote(note.id) }
+          }
+        }
+        if !model.notes.isEmpty {
+          Button("Alle Notizen löschen", role: .destructive) { model.deleteAllNotes() }
+        }
+      }
+    }
+    .formStyle(.grouped)
+    .onAppear { model.loadNotes() }
   }
 
   // MARK: Privacy

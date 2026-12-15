@@ -43,6 +43,8 @@ public struct ReflexSettings: Codable, Sendable, Equatable {
   public var planScreenshot: Bool
   /// Reuse plans that succeeded for the same request in the same app, without a model call.
   public var planCache: Bool
+  /// Learn from repairs and "merk dir …" requests; notes go into later prompts.
+  public var memory: Bool
 
   // UI.
   public var showMindBadge: Bool
@@ -75,6 +77,7 @@ public struct ReflexSettings: Codable, Sendable, Equatable {
     logImages: Bool = false,
     planScreenshot: Bool = false,
     planCache: Bool = true,
+    memory: Bool = true,
     showMindBadge: Bool = true,
     language: String = "de",
     maxStepsPerTask: Int = 40,
@@ -100,6 +103,7 @@ public struct ReflexSettings: Codable, Sendable, Equatable {
     self.logImages = logImages
     self.planScreenshot = planScreenshot
     self.planCache = planCache
+    self.memory = memory
     self.showMindBadge = showMindBadge
     self.language = language
     self.maxStepsPerTask = maxStepsPerTask
@@ -162,7 +166,7 @@ extension ReflexSettings {
   private enum CodingKeys: String, CodingKey {
     case speech, speechCommit, decision, planner, reasoning, reasoningDifficult, offeredModels, knownModels
     case thresholdsByModel, speechLanguage, speechMode, live, editBeforeSend, blockedApps
-    case sendScreenshots, logImages, planScreenshot, planCache, showMindBadge, language, maxStepsPerTask, maxRepairsPerTask
+    case sendScreenshots, logImages, planScreenshot, planCache, memory, showMindBadge, language, maxStepsPerTask, maxRepairsPerTask
     case settleDelay, maxCandidates
   }
 
@@ -197,6 +201,7 @@ extension ReflexSettings {
     logImages = try c.decodeIfPresent(Bool.self, forKey: .logImages) ?? d.logImages
     planScreenshot = try c.decodeIfPresent(Bool.self, forKey: .planScreenshot) ?? d.planScreenshot
     planCache = try c.decodeIfPresent(Bool.self, forKey: .planCache) ?? d.planCache
+    memory = try c.decodeIfPresent(Bool.self, forKey: .memory) ?? d.memory
     showMindBadge = try c.decodeIfPresent(Bool.self, forKey: .showMindBadge) ?? d.showMindBadge
     language = try c.decodeIfPresent(String.self, forKey: .language) ?? d.language
     maxStepsPerTask = try c.decodeIfPresent(Int.self, forKey: .maxStepsPerTask) ?? d.maxStepsPerTask
