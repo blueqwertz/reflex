@@ -1,0 +1,84 @@
+#if canImport(AppKit) && canImport(ScreenCaptureKit)
+import AIComputerDriverKit
+import AppKit
+import DriverHost
+import Foundation
+import ReflexCore
+
+/// `Perceiver` on the real system: NSWorkspace for apps, the driver for the AX snapshot, and
+/// ScreenCaptureKit for the window picture. Apps on the block list (§8.10) are reported as
+/// `blocked` without reading anything from them.
+public actor LivePerceiver: Perceiver {
+  private let driver: DriverService
+  private let capture: ScreenCaptureService
+  private let blockedBundleIds: Set<String>
+  private let maxElements: Int
+  private let ownPid: Int
+  private var prepared: Set<Int> = []
+  private let log = ReflexLog.logger("perception")
+
+  public init(
+    driver: DriverService, capture: ScreenCaptureService = ScreenCaptureService(), blockedBundleIds: [String],
+    maxElements: Int = 1500, ownPid: Int = Int(ProcessInfo.processInfo.processIdentifier)
+  ) {
+    self.driver = driver
+    self.capture = capture
+    self.blockedBundleIds = Set(blockedBundleIds.map { $0.lowercased() })
+    self.maxElements = maxElements
+    self.ownPid = ownPid
+  }
+
+  public func frontmostApp() async -> AppRef? {
+    await MainActor.run {
+      WindowLocator.frontmostApp().map { AppRef(pid: $0.pid, bundleId: $0.bundleId, name: $0.name) }
+    }
+  }
+
+  public func runningAppNames() async -> [String] {
+    await MainActor.run {
+      NSWorkspace.shared.runningApplications
+        .filter { $0.activationPolicy == .regular }
+        .compactMap(\.localizedName)
+        .sorted()
+    }
+  }
+
+  public func observe(_ app: AppRef, includeScreenshot: Bool) async throws -> Observation {
+    if let bundle = app.bundleId?.lowercased(), blockedBundleIds.contains(bundle) {
+      return Observation(app: app, blocked: true)
+    }
+    guard app.pid != ownPid else { return Observation(app: app) }
+    guard let window = WindowLocator.mainWindow(pid: app.pid) else {
+      // No normal window (e.g. a menu bar app or an app still launching).
+      return Observation(app: app)
+    }
+    let target = DriverTarget(pid: app.pid, windowId: window.windowId)
+    if !prepared.contains(app.pid) {
+      // Once per app: turns on Chromium/Electron accessibility trees where needed (§8.7).
+      do {
+        _ = try await driver.prepare(target, webAccessibility: true, keepAlive: false)
+      } catch {
+        log.notice("prepare \(app.displayName) failed: \(String(describing: error))")
+      }
+      prepared.insert(app.pid)
+    }
+    let snapshot: DriverSnapshotResult
+    do {
+      snapshot = try await driver.snapshot(target, maxElements: maxElements)
+    } catch {
+      throw ActuationError.driverUnavailable("snapshot: \(error)")
+    }
+    var screenshot: Screenshot?
+    if includeScreenshot {
+      do {
+        screenshot = try await capture.capture(windowId: window.windowId)
+      } catch {
+        log.notice("screenshot of \(app.displayName) failed: \(String(describing: error))")
+      }
+    }
+    return Observation(
+      app: app, windowId: window.windowId, windowTitle: snapshot.windowTitle ?? window.title, snapshot: snapshot,
+      screenshot: screenshot)
+  }
+}
+#endif

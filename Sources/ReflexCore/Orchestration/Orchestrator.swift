@@ -1,0 +1,476 @@
+import AIComputerDriverKit
+import Foundation
+
+/// How a task ended.
+public enum TaskOutcome: Sendable, Equatable {
+  case succeeded
+  case failed(String)
+  /// The user stopped it (Stop button, kill switch, or cancelled task).
+  case stopped
+  /// The user declined a risky step.
+  case declined(stepId: String)
+  /// System 2 needs more information; the task ends and the question is shown.
+  case needsInput(String)
+
+  public var label: String {
+    switch self {
+    case .succeeded: "succeeded"
+    case .failed(let why): "failed: \(why)"
+    case .stopped: "stopped"
+    case .declined(let id): "declined \(id)"
+    case .needsInput(let q): "needs input: \(q)"
+    }
+  }
+}
+
+public struct TaskResult: Sendable, Equatable {
+  public var outcome: TaskOutcome
+  public var stats: TaskStats
+  public var plan: Plan?
+}
+
+/// The executor of HANDOFF §6.3. It knows only the three model protocols (§11 rule 1) and the
+/// ports in `Ports.swift`; everything concrete is injected.
+///
+/// Cancellation: cancel the `Task` that awaits `run`. Every await point checks for it; a running
+/// driver action finishes, nothing new starts.
+public actor Orchestrator {
+  public struct Dependencies: Sendable {
+    public var perceiver: any Perceiver
+    public var candidates: any CandidateBuilding
+    public var actuator: any Actuator
+    public var decision: any DecisionModel
+    /// Nil runs handwritten plans only; escalations then end the task (Phase 4 without System 2).
+    public var reasoning: (any ReasoningModel)?
+    /// Used for repairs after the first one failed (HANDOFF §11: Opus for hard repairs).
+    public var difficultReasoning: (any ReasoningModel)?
+    public var presenter: any AgentPresenter
+    public var log: DecisionLog?
+    /// Our own process id: its windows and elements are never candidates (§8.3).
+    public var ownPid: Int?
+
+    public init(
+      perceiver: any Perceiver, candidates: any CandidateBuilding, actuator: any Actuator,
+      decision: any DecisionModel, reasoning: (any ReasoningModel)? = nil,
+      difficultReasoning: (any ReasoningModel)? = nil, presenter: any AgentPresenter,
+      log: DecisionLog? = nil, ownPid: Int? = nil
+    ) {
+      self.perceiver = perceiver
+      self.candidates = candidates
+      self.actuator = actuator
+      self.decision = decision
+      self.reasoning = reasoning
+      self.difficultReasoning = difficultReasoning
+      self.presenter = presenter
+      self.log = log
+      self.ownPid = ownPid
+    }
+  }
+
+  private let deps: Dependencies
+  private let settings: ReflexSettings
+  private let policy: EscalationPolicy
+  private let text: StatusText
+  private let logger = ReflexLog.logger("orchestrator")
+  /// Injected for tests: how the orchestrator waits.
+  private let sleep: @Sendable (Duration) async throws -> Void
+
+  // Per-task state.
+  private var taskId = ""
+  private var stats = TaskStats()
+  private var currentApp: AppRef?
+  private var lastDecisionSummary: [String] = []
+
+  public init(
+    dependencies: Dependencies, settings: ReflexSettings,
+    sleep: @escaping @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) }
+  ) {
+    self.deps = dependencies
+    self.settings = settings
+    self.policy = EscalationPolicy(
+      thresholds: settings.thresholds(forDecisionModel: dependencies.decision.descriptor.modelId))
+    self.text = StatusText(language: settings.language)
+    self.sleep = sleep
+  }
+
+  // MARK: - Entry points
+
+  /// Plans with System 2, then executes.
+  public func run(request: String) async -> TaskResult {
+    begin(request)
+    let started = ContinuousClock.now
+    guard let reasoning = deps.reasoning else {
+      return await finish(.failed("no reasoning model configured"), started: started, plan: nil)
+    }
+    do {
+      await deps.presenter.update(AgentStatus(phase: .planning, activity: text.planning, mind: .system2))
+      let context = try await reasoningContext(includeScreenshot: true)
+      let plan = try await timedReasoning(phase: "plan", model: reasoning) {
+        try await reasoning.plan(request: request, context: context)
+      }
+      try plan.validate()
+      return await execute(plan: plan, request: request, started: started)
+    } catch is CancellationError {
+      return await finish(.stopped, started: started, plan: nil)
+    } catch {
+      return await finish(.failed("planning: \(error)"), started: started, plan: nil)
+    }
+  }
+
+  /// Executes a given (e.g. handwritten) plan. System 2 is only used for escalations, if present.
+  public func run(plan: Plan, request: String) async -> TaskResult {
+    begin(request)
+    let started = ContinuousClock.now
+    do {
+      try plan.validate()
+    } catch {
+      return await finish(.failed("invalid plan: \(error)"), started: started, plan: plan)
+    }
+    return await execute(plan: plan, request: request, started: started)
+  }
+
+  // MARK: - Plan loop
+
+  private func begin(_ request: String) {
+    taskId = UUID().uuidString.prefix(8).lowercased()
+    stats = TaskStats(request: request)
+    currentApp = nil
+    lastDecisionSummary = []
+  }
+
+  private func execute(plan initial: Plan, request: String, started: ContinuousClock.Instant) async -> TaskResult {
+    var plan = initial
+    var index = 0
+    var repairs = 0
+    var executed = 0
+    var completed: [String] = []
+    do {
+      if currentApp == nil { currentApp = await deps.perceiver.frontmostApp() }
+      while index < plan.steps.count {
+        try Task.checkCancellation()
+        executed += 1
+        guard executed <= settings.maxStepsPerTask else {
+          return await finish(.failed("too many steps"), started: started, plan: plan)
+        }
+        let step = plan.steps[index]
+        switch try await runStep(step) {
+        case .done:
+          completed.append(step.id)
+          stats.stepsDone += 1
+          index += 1
+        case .declined:
+          return await finish(.declined(stepId: step.id), started: started, plan: plan)
+        case .failed(let why):
+          return await finish(.failed(why), started: started, plan: plan)
+        case .escalate(let reason):
+          stats.escalations.append(reason.rawValue)
+          await logEntry(.escalation, stepId: step.id, reason: reason.rawValue, detail: lastDecisionSummary.joined(separator: " | "))
+          logger.notice("escalation \(reason.rawValue) at step \(step.id)")
+          guard let reasoning = repairs == 0 ? deps.reasoning : (deps.difficultReasoning ?? deps.reasoning) else {
+            return await finish(.failed(text.failure(reason)), started: started, plan: plan)
+          }
+          guard repairs < settings.maxRepairsPerTask else {
+            return await finish(.failed("\(text.failure(reason)) (\(repairs) repairs)"), started: started, plan: plan)
+          }
+          repairs += 1
+          await deps.presenter.update(AgentStatus(phase: .repairing, activity: text.rethinking, target: step.intent, mind: .system2))
+          let repairRequest = RepairRequest(
+            userRequest: request, plan: plan, currentStepId: step.id, reason: reason,
+            completedStepIds: completed, context: try await reasoningContext(includeScreenshot: true),
+            decisionSummary: lastDecisionSummary, difficult: repairs > 1)
+          let patch = try await timedReasoning(phase: "repair", model: reasoning) {
+            try await reasoning.repair(repairRequest)
+          }
+          try patch.validate(against: plan)
+          switch patch.decision {
+          case .patch:
+            // Steps before the cut stay; execution resumes at the first replaced position.
+            let from = patch.fromStepId ?? step.id
+            let cut = plan.steps.firstIndex { $0.id == from } ?? index
+            plan = plan.applying(patch, currentStepId: step.id)
+            index = min(cut, plan.steps.count)
+            let kept = Set(plan.steps.prefix(cut).map(\.id))
+            completed = completed.filter { kept.contains($0) }
+          case .ask:
+            return await finish(.needsInput(patch.question ?? ""), started: started, plan: plan)
+          case .abort:
+            return await finish(.failed(patch.reason ?? text.aborted), started: started, plan: plan)
+          }
+        }
+      }
+      return await finish(.succeeded, started: started, plan: plan)
+    } catch is CancellationError {
+      return await finish(.stopped, started: started, plan: plan)
+    } catch {
+      return await finish(.failed(String(describing: error)), started: started, plan: plan)
+    }
+  }
+
+  private func finish(_ outcome: TaskOutcome, started: ContinuousClock.Instant, plan: Plan?) async -> TaskResult {
+    let elapsed = ContinuousClock.now - started
+    stats.durationSeconds = Double(elapsed.components.seconds) + Double(elapsed.components.attoseconds) / 1e18
+    stats.succeeded = outcome == .succeeded
+    stats.outcome = outcome.label
+    await logEntry(.task, detail: outcome.label, stats: stats)
+    let status: AgentStatus =
+      switch outcome {
+      case .succeeded: AgentStatus(phase: .done, activity: text.done)
+      case .stopped: AgentStatus(phase: .stopped, activity: text.stopped)
+      case .declined: AgentStatus(phase: .stopped, activity: text.declined)
+      case .failed(let why): AgentStatus(phase: .failed, activity: text.failed, target: why)
+      case .needsInput(let q): AgentStatus(phase: .needsInput, activity: text.question, target: q, mind: .system2)
+      }
+    await deps.presenter.update(status)
+    logger.info("task \(self.taskId) \(outcome.label)")
+    return TaskResult(outcome: outcome, stats: stats, plan: plan)
+  }
+
+  // MARK: - One step
+
+  enum StepResult: Equatable {
+    case done
+    case escalate(EscalationReason)
+    case declined
+    case failed(String)
+  }
+
+  private func runStep(_ step: Step) async throws -> StepResult {
+    logger.info("step \(step.id): \(step.intent)")
+    switch step.action.kind {
+    case .wait:
+      await deps.presenter.update(AgentStatus(phase: .acting, activity: text.waiting, target: step.intent, mind: .system1))
+      try await sleep(.milliseconds(Int((step.action.seconds ?? 1) * 1000)))
+      return .done
+    case .openApp, .openURL:
+      return try await runSystemStep(step)
+    default:
+      return try await runUIStep(step)
+    }
+  }
+
+  /// open_app / open_url: no grounding; act, then verify.
+  private func runSystemStep(_ step: Step) async throws -> StepResult {
+    if step.risk == .irreversible {
+      await deps.presenter.update(AgentStatus(phase: .confirming, activity: text.confirm, target: step.intent))
+      guard await deps.presenter.confirm(text.confirmPrompt(step)) else { return .declined }
+    }
+    var attempt = 0
+    while true {
+      try Task.checkCancellation()
+      attempt += 1
+      await deps.presenter.update(AgentStatus(phase: .acting, activity: text.activity(for: step.action), target: text.target(for: step), mind: .system1))
+      do {
+        let report = try await deps.actuator.execute(ActionCommand(action: step.action, app: currentApp, windowId: nil, target: .none))
+        await logEntry(.action, stepId: step.id, detail: "\(step.action.kind.rawValue) via \(report.route)")
+        if let app = report.app { currentApp = app } else if let front = await deps.perceiver.frontmostApp() { currentApp = front }
+      } catch let error as ActuationError {
+        await logEntry(.action, stepId: step.id, reason: "error", detail: error.description)
+        return .failed(error.description)
+      }
+      switch try await postCheck(step, attempt: attempt) {
+      case .done: return .done
+      case .retry: continue
+      case .escalate(let reason): return .escalate(reason)
+      case .wait: continue  // not produced by postCheck
+      }
+    }
+  }
+
+  private func runUIStep(_ step: Step) async throws -> StepResult {
+    var attempt = 0
+    while true {
+      try Task.checkCancellation()
+      attempt += 1
+      guard let app = await activeApp() else {
+        return .failed(text.noApp)
+      }
+      currentApp = app
+      await deps.presenter.update(AgentStatus(phase: .checking, activity: text.looking, target: text.target(for: step), mind: .system1))
+      var observation = try await deps.perceiver.observe(app, includeScreenshot: false)
+      if observation.blocked { return .failed(text.blocked(app)) }
+
+      // Before the action: grounding, risk, precondition in one call.
+      let wantsElement = step.action.kind.needsElement || (step.action.kind == .scroll && step.target != nil)
+      let candidates = (wantsElement ? observation.snapshot : nil).map {
+        deps.candidates.build(
+          from: $0, target: step.target, excludingPid: deps.ownPid,
+          limit: min(settings.maxCandidates, deps.decision.capabilities.maxChoiceOptions - 1))
+      }
+      let outline = observation.snapshot.map { deps.candidates.outline(of: $0, excludingPid: deps.ownPid, limit: 40) } ?? []
+      let axThin = wantsElement && (candidates?.candidates.isEmpty ?? true)
+      if axThin, canUseImages {
+        observation = try await deps.perceiver.observe(app, includeScreenshot: true)
+      }
+      let pre = StateComposer.preCheck(step: step, observation: observation, candidates: candidates, outline: outline)
+      let r1 = try await decide(pre.request, step: step, phase: "pre")
+
+      var target: ResolvedTarget = .none
+      if wantsElement {
+        let verdict: EscalationPolicy.Grounding =
+          axThin ? .uncertain(.noMatchingElement)
+          : policy.judgeGrounding(r1[StateComposer.QuestionID.grounding], noneLabel: StateComposer.noneLabel)
+        switch verdict {
+        case .accept(let id):
+          guard let candidate = candidates?.candidate(id), let snapshotId = observation.snapshot?.snapshotId else {
+            return .escalate(.noMatchingElement)
+          }
+          target = .element(snapshotId: snapshotId, element: candidate.element)
+        case .uncertain(let reason):
+          // §6.4: first a box on the screenshot, then System 2.
+          guard let point = try await locateByBox(step, app: app, observation: observation) else {
+            return .escalate(reason)
+          }
+          target = .point(point)
+        }
+      }
+
+      if !policy.preconditionHolds(r1[StateComposer.QuestionID.precondition]?.yesProbability) {
+        return .escalate(.preconditionFailed)
+      }
+      if policy.needsConfirmation(planRisk: step.risk, riskProbability: r1[StateComposer.QuestionID.risk]?.yesProbability) {
+        await deps.presenter.update(AgentStatus(phase: .confirming, activity: text.confirm, target: step.intent))
+        guard await deps.presenter.confirm(text.confirmPrompt(step)) else { return .declined }
+      }
+
+      // Act.
+      try Task.checkCancellation()
+      await deps.presenter.update(AgentStatus(phase: .acting, activity: text.activity(for: step.action), target: text.target(for: step, resolved: target), mind: .system1))
+      if let point = target.centerPoint { await deps.presenter.pointAt(point, click: false) }
+      var outcomeUnknown = false
+      do {
+        let report = try await deps.actuator.execute(
+          ActionCommand(action: step.action, app: app, windowId: observation.windowId, target: target))
+        await logEntry(.action, stepId: step.id, detail: "\(step.action.kind.rawValue) via \(report.route)")
+        if let point = target.centerPoint { await deps.presenter.pointAt(point, click: true) }
+      } catch let error as ActuationError {
+        await logEntry(.action, stepId: step.id, reason: "error", detail: error.description)
+        if error.mayHaveDispatched {
+          // §8.11: never blindly repeat; check what happened instead.
+          outcomeUnknown = true
+        } else if case .refused(code: DriverRefusalCode.staleElement.rawValue, _, _) = error,
+          attempt < policy.thresholds.maxAttempts
+        {
+          continue
+        } else {
+          return .escalate(.actionFailed)
+        }
+      }
+
+      switch try await postCheck(step, attempt: attempt, retryable: !outcomeUnknown) {
+      case .done: return .done
+      case .retry: continue
+      case .escalate(let reason): return .escalate(outcomeUnknown && reason == .postconditionFailed ? .actionOutcomeUnknown : reason)
+      case .wait: continue
+      }
+    }
+  }
+
+  /// Polls after an action until the step is judged done, to be retried, or escalated.
+  private func postCheck(_ step: Step, attempt: Int, retryable: Bool = true) async throws -> EscalationPolicy.PostAction {
+    var waits = 0
+    try await sleep(.milliseconds(Int(settings.settleDelay * 1000)))
+    while true {
+      try Task.checkCancellation()
+      await deps.presenter.update(AgentStatus(phase: .checking, activity: text.verifying, target: text.target(for: step), mind: .system1))
+      guard let app = await activeApp() else { return .escalate(.postconditionFailed) }
+      var observation = try await deps.perceiver.observe(app, includeScreenshot: false)
+      if observation.blocked { return .escalate(.postconditionFailed) }
+      // Thin AX (canvas, some Electron apps): judge from the picture instead.
+      if (observation.snapshot?.elements.count ?? 0) < 3, canUseImages {
+        observation = try await deps.perceiver.observe(app, includeScreenshot: true)
+      }
+      let outline = observation.snapshot.map { deps.candidates.outline(of: $0, excludingPid: deps.ownPid, limit: 60) } ?? []
+      let request = StateComposer.postCheck(step: step, observation: observation, outline: outline)
+      let r2 = try await decide(request, step: step, phase: "post")
+      let nextChoice: String? = if case .choice(let c, _, _)? = r2[StateComposer.QuestionID.next] { c } else { nil }
+      let isRetryable = retryable && step.risk != .irreversible && step.action.kind != .type
+      let verdict = policy.judgePostAction(
+        postcondition: r2[StateComposer.QuestionID.postcondition]?.yesProbability,
+        anomaly: r2[StateComposer.QuestionID.anomaly]?.yesProbability, next: nextChoice,
+        attempt: attempt, waits: waits, retryable: isRetryable)
+      if verdict == .wait {
+        waits += 1
+        try await sleep(.milliseconds(400 * waits))
+        continue
+      }
+      return verdict
+    }
+  }
+
+  private func activeApp() async -> AppRef? {
+    if let currentApp { return currentApp }
+    return await deps.perceiver.frontmostApp()
+  }
+
+  private var canUseImages: Bool {
+    settings.sendScreenshots && deps.decision.capabilities.supportsImages
+  }
+
+  private func locateByBox(_ step: Step, app: AppRef, observation: Observation) async throws -> DriverPoint? {
+    guard canUseImages, deps.decision.capabilities.supports(.box(imageRef: "")) else { return nil }
+    let withShot =
+      observation.screenshot != nil ? observation : try await deps.perceiver.observe(app, includeScreenshot: true)
+    guard let request = StateComposer.boxCheck(step: step, observation: withShot), let shot = withShot.screenshot else {
+      return nil
+    }
+    let result = try await decide(request, step: step, phase: "box")
+    guard let box = policy.acceptBox(result[StateComposer.QuestionID.box]) else { return nil }
+    return shot.point(for: box)
+  }
+
+  // MARK: - Model calls (counted and logged)
+
+  private func decide(_ request: DecisionRequest, step: Step, phase: String) async throws -> DecisionResult {
+    let model = deps.decision
+    let result = try await model.decide(request)
+    stats.decisionCalls += 1
+    lastDecisionSummary = StateComposer.summarize(result)
+    for image in request.images { await deps.log?.store(image) }
+    let ms = Double(result.latency.components.seconds) * 1000 + Double(result.latency.components.attoseconds) / 1e15
+    logger.info("decision \(phase) \(step.id) \(Int(ms)) ms: \(self.lastDecisionSummary.joined(separator: "; "))")
+    await deps.log?.append(
+      DecisionLogEntry(
+        taskId: taskId, kind: .decision, stepId: step.id, phase: phase, role: .decision,
+        provider: model.descriptor.provider, modelId: model.descriptor.modelId,
+        answeredBy: result.answeredBy, latencyMs: ms, stateHash: stableHash(request.state),
+        state: request.state, imageRefs: request.images.map(\.ref), questions: request.questions,
+        answers: result.answers, inputTokens: result.usage?.inputTokens))
+    return result
+  }
+
+  private func timedReasoning<T: Sendable>(
+    phase: String, model: any ReasoningModel, _ body: () async throws -> T
+  ) async throws -> T {
+    let start = ContinuousClock.now
+    let value = try await body()
+    let elapsed = ContinuousClock.now - start
+    stats.reasoningCalls += 1
+    let ms = Double(elapsed.components.seconds) * 1000 + Double(elapsed.components.attoseconds) / 1e15
+    await deps.log?.append(
+      DecisionLogEntry(
+        taskId: taskId, kind: .reasoning, phase: phase, role: .reasoning,
+        provider: model.descriptor.provider, modelId: model.descriptor.modelId, latencyMs: ms))
+    return value
+  }
+
+  private func reasoningContext(includeScreenshot: Bool) async throws -> ReasoningContext {
+    let front = await deps.perceiver.frontmostApp()
+    let apps = await deps.perceiver.runningAppNames()
+    var context = ReasoningContext(
+      frontmostApp: front?.displayName, runningApps: apps, locale: settings.language)
+    guard let front, front.pid != deps.ownPid else { return context }
+    let observation = try await deps.perceiver.observe(front, includeScreenshot: includeScreenshot && settings.sendScreenshots)
+    guard !observation.blocked else { return context }
+    context.windowTitle = observation.windowTitle ?? observation.snapshot?.windowTitle
+    context.visibleElements = observation.snapshot.map { deps.candidates.outline(of: $0, excludingPid: deps.ownPid, limit: 80) } ?? []
+    context.screenshot = observation.screenshot?.image
+    return context
+  }
+
+  private func logEntry(
+    _ kind: DecisionLogEntry.Kind, stepId: String? = nil, reason: String? = nil, detail: String? = nil,
+    stats: TaskStats? = nil
+  ) async {
+    await deps.log?.append(DecisionLogEntry(taskId: taskId, kind: kind, stepId: stepId, reason: reason, detail: detail, stats: stats))
+  }
+}

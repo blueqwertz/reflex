@@ -1,0 +1,180 @@
+import AIComputerDriverKit
+import Foundation
+
+/// Builds the `state` text and the bundled questions for System 1 (HANDOFF §6.1, §6.5).
+/// Pure, so the wording is testable and stable for the decision log.
+public enum StateComposer {
+  public static let noneLabel = "none"
+
+  public enum QuestionID {
+    public static let grounding = "grounding"
+    public static let risk = "risk"
+    public static let precondition = "precondition"
+    public static let box = "box"
+    public static let postcondition = "postcondition"
+    public static let anomaly = "anomaly"
+    public static let next = "next"
+  }
+
+  public static func actionSummary(_ action: Action) -> String {
+    switch action.kind {
+    case .openApp: "open app \(action.bundleId ?? action.appName ?? "?")"
+    case .press: "press the element"
+    case .type: "type the text \(quoted(action.text ?? ""))"
+    case .setValue: "set the value to \(quoted(action.value ?? ""))"
+    case .key: "press the keys \(action.keys ?? "")"
+    case .scroll: "scroll \(action.direction?.rawValue ?? "down")"
+    case .menu: "choose the menu item \((action.path ?? []).joined(separator: " > "))"
+    case .openURL: "open the URL \(action.url ?? "")"
+    case .wait: "wait"
+    }
+  }
+
+  static func quoted(_ s: String) -> String {
+    let flat = s.replacingOccurrences(of: "\n", with: "⏎")
+    return "'\(flat.count > 80 ? String(flat.prefix(80)) + "…" : flat)'"
+  }
+
+  static func describe(_ element: DriverElement) -> String {
+    var parts = [element.role]
+    if let label = element.label, !label.isEmpty { parts.append(quoted(label)) }
+    if let value = element.value, !value.isEmpty { parts.append("value " + quoted(value)) }
+    return parts.joined(separator: " ")
+  }
+
+  /// The common header: app, window, focus, step.
+  static func header(_ observation: Observation, step: Step) -> [String] {
+    var lines: [String] = []
+    lines.append("App: \(observation.app.displayName)\(observation.app.bundleId.map { " (\($0))" } ?? "")")
+    if let title = observation.windowTitle ?? observation.snapshot?.windowTitle, !title.isEmpty {
+      lines.append("Window: \(quoted(title))")
+    }
+    if let focused = observation.focusedElement {
+      lines.append("Focused element: \(describe(focused))")
+    }
+    lines.append("Current step: \(step.intent)")
+    lines.append("Planned action: \(actionSummary(step.action))")
+    if let target = step.target {
+      var t = "Target: \(target.description)"
+      if let role = target.roleHint { t += " (role \(role))" }
+      if let hints = target.textHints, !hints.isEmpty { t += " (text like \(hints.map(quoted).joined(separator: ", ")))" }
+      lines.append(t)
+    }
+    return lines
+  }
+
+  // MARK: Before the action
+
+  public struct PreCheck: Sendable {
+    public var request: DecisionRequest
+    public var candidates: CandidateSet?
+  }
+
+  /// Grounding (when the step targets an element and there are candidates), risk, precondition.
+  public static func preCheck(
+    step: Step, observation: Observation, candidates: CandidateSet?, outline: [String]
+  ) -> PreCheck {
+    var lines = header(observation, step: step)
+    if let candidates, !candidates.candidates.isEmpty {
+      lines.append("Candidate elements (id: description):")
+      lines += candidates.candidates.map { "\($0.id): \($0.label)" }
+    } else if !outline.isEmpty {
+      lines.append("Visible elements:")
+      lines += outline
+    }
+    if let shot = observation.screenshot { lines.append("Screenshot of the window: \(shot.image.ref)") }
+
+    var questions: [Question] = []
+    if let candidates, !candidates.candidates.isEmpty, step.action.kind.needsElement || step.target != nil {
+      var options = candidates.candidates.map { ChoiceOption($0.id, $0.label) }
+      options.append(ChoiceOption(noneLabel, "None of the listed elements is the target"))
+      questions.append(
+        Question(
+          id: QuestionID.grounding,
+          instructions:
+            "Which element is the target for the current step (\(step.intent))? Target: \(step.target?.description ?? step.intent)",
+          kind: .choice(options)))
+    }
+    questions.append(
+      Question(
+        id: QuestionID.risk,
+        instructions:
+          "Doing the planned action now sends a message, deletes data, pays, publishes, submits a form, or otherwise cannot be undone.",
+        kind: .yesNo(whenTrue: "irreversible or externally visible", whenFalse: "harmless or easy to undo")))
+    if let pre = step.effectivePrecondition {
+      questions.append(Question(id: QuestionID.precondition, instructions: pre, kind: .yesNo()))
+    }
+    return PreCheck(
+      request: DecisionRequest(
+        state: lines.joined(separator: "\n"),
+        images: observation.screenshot.map { [$0.image] } ?? [], questions: questions),
+      candidates: candidates)
+  }
+
+  /// Locate the target on the screenshot when AX is thin or the choice was unsure.
+  public static func boxCheck(step: Step, observation: Observation) -> DecisionRequest? {
+    guard let shot = observation.screenshot else { return nil }
+    var lines = header(observation, step: step)
+    lines.append("Screenshot of the window: \(shot.image.ref)")
+    return DecisionRequest(
+      state: lines.joined(separator: "\n"), images: [shot.image],
+      questions: [
+        Question(
+          id: QuestionID.box,
+          instructions: "In \(shot.image.ref), locate: \(step.target?.description ?? step.intent)",
+          kind: .box(imageRef: shot.image.ref))
+      ])
+  }
+
+  // MARK: After the action
+
+  public static let nextOptions = [
+    ChoiceOption("done", "The step achieved its goal"),
+    ChoiceOption("wait", "The app is still loading or animating; check again shortly"),
+    ChoiceOption("retry", "The action had no effect and should be tried again"),
+    ChoiceOption("escalate", "Something unexpected happened; the plan needs to be rethought"),
+  ]
+
+  public static func postCheck(step: Step, observation: Observation, outline: [String]) -> DecisionRequest {
+    var lines = header(observation, step: step)
+    if let i = lines.firstIndex(where: { $0.hasPrefix("Planned action:") }) {
+      lines[i] = "Action just performed: \(actionSummary(step.action))"
+    }
+    if !outline.isEmpty {
+      lines.append("Visible elements now:")
+      lines += outline
+    }
+    if let shot = observation.screenshot { lines.append("Screenshot of the window now: \(shot.image.ref)") }
+    return DecisionRequest(
+      state: lines.joined(separator: "\n"),
+      images: observation.screenshot.map { [$0.image] } ?? [],
+      questions: [
+        Question(id: QuestionID.postcondition, instructions: step.postcondition, kind: .yesNo()),
+        Question(
+          id: QuestionID.anomaly,
+          instructions:
+            "An unexpected dialog, alert, error message, permission prompt or loading screen is visible that the current step did not intend.",
+          kind: .yesNo()),
+        Question(
+          id: QuestionID.next, instructions: "What should happen next for the current step?",
+          kind: .choice(nextOptions)),
+      ])
+  }
+
+  /// Readable summary of System 1 answers, for System 2 and the log.
+  public static func summarize(_ result: DecisionResult) -> [String] {
+    result.answers.keys.sorted().map { id in
+      switch result.answers[id]! {
+      case .choice(let c, let conf, let p):
+        let top = p.sorted { $0.value > $1.value }.prefix(3).map { "\($0.key)=\(fmt($0.value))" }
+        return "\(id): \(c) (confidence \(fmt(conf)); \(top.joined(separator: ", ")))"
+      case .score(let s, let conf, _): return "\(id): score \(fmt(s)) (confidence \(fmt(conf)))"
+      case .yesNo(let p): return "\(id): \(fmt(p))"
+      case .box(let b, let conf):
+        return "\(id): box t=\(fmt(b.top)) b=\(fmt(b.bottom)) l=\(fmt(b.left)) r=\(fmt(b.right)) conf=\(conf.map(fmt) ?? "-")"
+      }
+    }
+  }
+
+  static func fmt(_ d: Double) -> String { String(format: "%.2f", d) }
+}

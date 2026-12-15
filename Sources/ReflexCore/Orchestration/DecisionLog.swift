@@ -1,0 +1,155 @@
+import Foundation
+
+/// One line of the decision log (JSONL). Everything needed to judge thresholds offline and to
+/// replay a decision against another model (HANDOFF §9 M3, §11 rule 6).
+public struct DecisionLogEntry: Codable, Sendable, Equatable {
+  public enum Kind: String, Codable, Sendable {
+    case decision, reasoning, escalation, action, task
+  }
+
+  public var time: Date
+  public var taskId: String
+  public var kind: Kind
+  public var stepId: String?
+  /// `pre`, `box`, `post` for decisions; `plan`, `repair` for reasoning.
+  public var phase: String?
+  public var role: ModelRole?
+  public var provider: String?
+  public var modelId: String?
+  public var answeredBy: String?
+  public var latencyMs: Double?
+  public var stateHash: String?
+  public var state: String?
+  public var imageRefs: [String]?
+  public var questions: [Question]?
+  public var answers: [String: Answer]?
+  public var inputTokens: Int?
+  public var reason: String?
+  public var detail: String?
+  public var stats: TaskStats?
+
+  public init(
+    time: Date = Date(), taskId: String, kind: Kind, stepId: String? = nil, phase: String? = nil,
+    role: ModelRole? = nil, provider: String? = nil, modelId: String? = nil,
+    answeredBy: String? = nil, latencyMs: Double? = nil, stateHash: String? = nil,
+    state: String? = nil, imageRefs: [String]? = nil, questions: [Question]? = nil,
+    answers: [String: Answer]? = nil, inputTokens: Int? = nil, reason: String? = nil,
+    detail: String? = nil, stats: TaskStats? = nil
+  ) {
+    self.time = time
+    self.taskId = taskId
+    self.kind = kind
+    self.stepId = stepId
+    self.phase = phase
+    self.role = role
+    self.provider = provider
+    self.modelId = modelId
+    self.answeredBy = answeredBy
+    self.latencyMs = latencyMs
+    self.stateHash = stateHash
+    self.state = state
+    self.imageRefs = imageRefs
+    self.questions = questions
+    self.answers = answers
+    self.inputTokens = inputTokens
+    self.reason = reason
+    self.detail = detail
+    self.stats = stats
+  }
+}
+
+/// Per-task numbers for the benchmark table (HANDOFF §10).
+public struct TaskStats: Codable, Sendable, Equatable {
+  public var request: String
+  public var succeeded: Bool
+  public var outcome: String
+  public var durationSeconds: Double
+  public var decisionCalls: Int
+  public var reasoningCalls: Int
+  public var stepsDone: Int
+  public var escalations: [String]
+
+  public init(
+    request: String = "", succeeded: Bool = false, outcome: String = "", durationSeconds: Double = 0,
+    decisionCalls: Int = 0, reasoningCalls: Int = 0, stepsDone: Int = 0, escalations: [String] = []
+  ) {
+    self.request = request
+    self.succeeded = succeeded
+    self.outcome = outcome
+    self.durationSeconds = durationSeconds
+    self.decisionCalls = decisionCalls
+    self.reasoningCalls = reasoningCalls
+    self.stepsDone = stepsDone
+    self.escalations = escalations
+  }
+}
+
+/// Appends entries as JSON lines to `<directory>/decisions-YYYY-MM-DD.jsonl`. Images, when
+/// enabled, go to `<directory>/images/<ref>.<ext>` so the replay tool can resend them.
+public actor DecisionLog {
+  public let directory: URL
+  private let saveImages: Bool
+  private let encoder: JSONEncoder
+  private var handle: FileHandle?
+  private var currentFile: URL?
+  private let log = ReflexLog.logger("decision-log")
+
+  public init(directory: URL = SettingsStore.supportDirectory.appendingPathComponent("Logs"), saveImages: Bool = false) {
+    self.directory = directory
+    self.saveImages = saveImages
+    let encoder = JSONEncoder()
+    encoder.dateEncodingStrategy = .iso8601
+    encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
+    self.encoder = encoder
+  }
+
+  public static func fileName(for date: Date) -> String {
+    var calendar = Calendar(identifier: .gregorian)
+    calendar.timeZone = .current
+    let c = calendar.dateComponents([.year, .month, .day], from: date)
+    return String(format: "decisions-%04d-%02d-%02d.jsonl", c.year ?? 0, c.month ?? 0, c.day ?? 0)
+  }
+
+  public func append(_ entry: DecisionLogEntry) {
+    do {
+      let url = directory.appendingPathComponent(Self.fileName(for: entry.time))
+      if url != currentFile {
+        try? handle?.close()
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        if !FileManager.default.fileExists(atPath: url.path) {
+          _ = FileManager.default.createFile(atPath: url.path, contents: nil)
+        }
+        handle = try FileHandle(forWritingTo: url)
+        try handle?.seekToEnd()
+        currentFile = url
+      }
+      var line = try encoder.encode(entry)
+      line.append(0x0A)
+      try handle?.write(contentsOf: line)
+    } catch {
+      log.error("decision log write failed: \(String(describing: error))")
+    }
+  }
+
+  public func store(_ image: ImageAsset) {
+    guard saveImages else { return }
+    let dir = directory.appendingPathComponent("images", isDirectory: true)
+    let ext = image.format == .png ? "png" : "jpg"
+    try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+    try? image.data.write(to: dir.appendingPathComponent("\(image.ref).\(ext)"))
+  }
+
+  public func close() {
+    try? handle?.close()
+    handle = nil
+    currentFile = nil
+  }
+
+  /// Reads every entry of a JSONL file (for the replay tool).
+  public static func read(_ url: URL) throws -> [DecisionLogEntry] {
+    let decoder = JSONDecoder()
+    decoder.dateDecodingStrategy = .iso8601
+    let text = try String(contentsOf: url, encoding: .utf8)
+    return try text.split(separator: "\n").map { try decoder.decode(DecisionLogEntry.self, from: Data($0.utf8)) }
+  }
+}

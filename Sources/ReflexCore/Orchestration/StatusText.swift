@@ -1,0 +1,73 @@
+import Foundation
+
+/// The short texts of the status pill ("Tätigkeit · Ziel"). German and English.
+public struct StatusText: Sendable {
+  public let german: Bool
+
+  public init(language: String) {
+    german = language.lowercased().hasPrefix("de")
+  }
+
+  private func t(_ de: String, _ en: String) -> String { german ? de : en }
+
+  public var planning: String { t("Plane…", "Planning…") }
+  public var rethinking: String { t("Denke neu nach", "Rethinking") }
+  public var looking: String { t("Sehe nach", "Looking") }
+  public var verifying: String { t("Prüfe Ergebnis…", "Checking result…") }
+  public var waiting: String { t("Warte", "Waiting") }
+  public var confirm: String { t("Bestätigung nötig", "Needs confirmation") }
+  public var done: String { t("Fertig", "Done") }
+  public var stopped: String { t("Gestoppt", "Stopped") }
+  public var declined: String { t("Abgebrochen", "Cancelled") }
+  public var failed: String { t("Fehler", "Error") }
+  public var question: String { t("Rückfrage", "Question") }
+  public var aborted: String { t("Aufgabe abgebrochen", "Task aborted") }
+  public var noApp: String { t("Keine aktive App gefunden", "No active app found") }
+
+  public func blocked(_ app: AppRef) -> String {
+    t("\(app.displayName) steht auf der Sperrliste", "\(app.displayName) is on the block list")
+  }
+
+  public func activity(for action: Action) -> String {
+    switch action.kind {
+    case .openApp: t("Öffne App", "Opening an app")
+    case .press: t("Klicke", "Clicking")
+    case .type: t("Tippe", "Typing")
+    case .setValue: t("Setze Wert", "Setting value")
+    case .key: t("Drücke Tasten", "Pressing keys")
+    case .scroll: t("Scrolle", "Scrolling")
+    case .menu: t("Wähle Menü", "Choosing menu")
+    case .openURL: t("Öffne Link", "Opening link")
+    case .wait: waiting
+    }
+  }
+
+  public func target(for step: Step, resolved: ResolvedTarget = .none) -> String {
+    if case .element(_, let element) = resolved, let label = element.label, !label.isEmpty { return label }
+    switch step.action.kind {
+    case .openApp: return step.action.appName ?? step.action.bundleId ?? step.intent
+    case .menu: return (step.action.path ?? []).joined(separator: " › ")
+    case .key: return step.action.keys ?? step.intent
+    case .openURL: return step.action.url ?? step.intent
+    default: return step.target?.textHints?.first ?? step.target?.description ?? step.intent
+    }
+  }
+
+  public func confirmPrompt(_ step: Step) -> String {
+    t("\(step.intent)?", "\(step.intent)?")
+  }
+
+  public func failure(_ reason: EscalationReason) -> String {
+    switch reason {
+    case .lowConfidence: t("Ziel nicht sicher erkannt", "Target not recognised with confidence")
+    case .ambiguous: t("Ziel nicht eindeutig", "Target ambiguous")
+    case .noMatchingElement: t("Ziel nicht gefunden", "Target not found")
+    case .preconditionFailed: t("Unerwarteter Zustand vor dem Schritt", "Unexpected state before the step")
+    case .postconditionFailed: t("Schritt hat nicht gewirkt", "Step had no effect")
+    case .anomaly: t("Unerwarteter Dialog oder Fehler", "Unexpected dialog or error")
+    case .decisionRequested: t("Plan passt nicht mehr", "Plan no longer fits")
+    case .actionFailed: t("Aktion nicht ausführbar", "Action could not be performed")
+    case .actionOutcomeUnknown: t("Ausgang der Aktion unklar", "Outcome of the action unknown")
+    }
+  }
+}
