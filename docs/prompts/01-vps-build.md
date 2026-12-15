@@ -27,7 +27,7 @@ Referenz-Code holen: `scripts/fetch-references.sh` (landet in `references/`, nic
 - **Behaupte nie, dass ein macOS-Build, ein GUI-Test oder eine Berechtigung funktioniert.**
 
 ## Externe APIs
-- Jev: Format aus https://docs.typesafe.ai (quickstart, images, Fragetypen) **nachlesen und gegen §5 im Handoff abgleichen**; Abweichungen im Handoff mit Datum korrigieren. Es gibt noch keinen Key: Client vollständig schreiben, mit Fixtures testen.
+- Jev: Format aus https://docs.typesafe.ai (quickstart, images, Fragetypen) **nachlesen und gegen §5 im Handoff abgleichen**; Abweichungen im Handoff mit Datum korrigieren. Die Keys (Jev und Anthropic) existieren, werden aber erst auf dem Mac eingegeben. Hier: Client vollständig schreiben, mit Fixtures testen. Sorge dafür, dass das Onboarding beide Keys abfragt und im Keychain speichert, und dass es zusätzlich einen kleinen Live-Smoke-Test gibt (`reflex-smoke jev` / `reflex-smoke claude`), der auf dem Mac mit echten Keys einen Minimal-Request schickt.
 - Claude: Messages API mit Tool-Use für `plan`/`repair`. Standard-Modell `claude-sonnet-5-5`, aber nur als Default in den Einstellungen.
 - Keine echten API-Keys ins Repo, in Logs oder Fixtures.
 

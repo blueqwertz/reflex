@@ -17,7 +17,7 @@
 - [ ] **0.1 `[mensch]` Mac erreichbar machen.** Den MacBook ins Tailnet bringen (es ist seit 17 h offline) und SSH-Zugang vom VPS freigeben (`ssh <user>@macbook`). Ohne das läuft alles ab Phase 1 nur in Sitzungen direkt auf dem Mac.
 - [ ] **0.2 `[mac]` Werkzeuge.** `xcodebuild -version` (≥ 26), `swift --version` (≥ 6.2), `brew install xcodegen`.
 - [ ] **0.3 `[mensch]` Signatur.** Entweder Apple-Development-Zertifikat + Team-ID, **oder** das Verfahren von Atd übernehmen: ein dauerhaftes lokales Zertifikat in einem eigenen Schlüsselbund, damit Berechtigungen Rebuilds überleben (`references/Atd/apps/macos/SIGNING.md`, `scripts/development-signing.mjs`). Bundle-ID festlegen (Vorschlag: `at.reflex.app`, Debug `at.reflex.app.dev`).
-- [ ] **0.4 `[mensch]` Zugänge.** Anthropic-API-Key; **Jev-Zugang klären** (Early Access? Key vorhanden?). Ohne Jev-Key ist Phase 4 blockiert, Phase 1–3 nicht.
+- [x] **0.4 `[mensch]` Zugänge.** Anthropic- und Jev-Key sind vorhanden (15.12.2026). Sie werden erst auf dem Mac eingegeben (Onboarding → Keychain), nie ins Repo und nicht auf dem VPS.
 
 ## Phase 1: Treiber übernehmen (deckt M2 zum großen Teil ab)
 
@@ -58,7 +58,6 @@
 - [ ] **4.4 `[vps]` Orchestrator (ohne System 2).** State Machine aus §6.3 mit handgeschriebenem Plan; `ActionMapper` Plan-Aktion → `DriverPrimitive`; DecisionLog (JSONL, inkl. Modell-ID).
 - [ ] **4.5 `[mac]` Notizen-Aufgabe mit festem Plan.**
   - **Abnahme M3:** läuft durch; Latenz pro Jev-Call im Log.
-  - Blockiert, solange 0.4 (Jev-Key) offen ist.
 
 ## Phase 5: System 2 (M4)
 
