@@ -1,1 +1,100 @@
-print("todo")
+import Foundation
+import Minds
+import ReflexCore
+
+// reflex-smoke: one live call per provider, to check key, endpoint and wire format.
+//
+//   reflex-smoke jev    [--settings FILE] [--image FILE] [--record DIR]
+//   reflex-smoke claude [--settings FILE] [--image FILE] [--record DIR] [--difficult]
+//
+// Keys come from the Keychain (macOS, stored by the onboarding) or the environment
+// (TYPESAFE_API_KEY, ANTHROPIC_API_KEY). Keys are never printed. `--record` writes the exchange
+// (headers redacted, base64 shortened) for re-checking the test fixtures.
+
+let usage = """
+  usage: reflex-smoke jev|claude [--settings FILE] [--image FILE] [--record DIR] [--difficult]
+  """
+
+func secrets() -> any SecretStore {
+  #if canImport(Security)
+  ChainedSecretStore([KeychainSecretStore(), EnvironmentSecretStore()])
+  #else
+  EnvironmentSecretStore()
+  #endif
+}
+
+func loadImage(_ path: String?) throws -> ImageAsset? {
+  guard let path else { return nil }
+  let data = try Data(contentsOf: URL(fileURLWithPath: path))
+  guard let dims = ImageDimensions.of(data) else { throw CLIError("\(path) is not a PNG or JPEG") }
+  return ImageAsset(ref: "screen", data: data, format: dims.format, pixelWidth: dims.width, pixelHeight: dims.height)
+}
+
+func ms(_ d: Duration) -> Int { Int(d.components.seconds * 1000 + d.components.attoseconds / 1_000_000_000_000_000) }
+
+func smokeJev(_ settings: ReflexSettings, image: ImageAsset?, transport: any HTTPTransport) async throws {
+  let model = try JevDecisionModel(settings: settings.decision, apiKey: secrets().secret(.typesafe), transport: transport)
+  var state = """
+    Die App Notizen ist vorne. In der Symbolleiste gibt es die Knöpfe e1 (AXButton 'Neue Notiz') \
+    und e2 (AXButton 'Löschen'). Aufgabe: eine neue Notiz anlegen.
+    """
+  var questions = [
+    Question(id: "open", instructions: "Ist die App Notizen vorne?", kind: .yesNo()),
+    Question(
+      id: "grounding", instructions: "Welches Element legt eine neue Notiz an?",
+      kind: .choice([ChoiceOption("e1", "Knopf Neue Notiz"), ChoiceOption("e2", "Knopf Löschen"), ChoiceOption("none", "keines")])),
+    Question(id: "risk", instructions: "Wie riskant ist ein Klick auf e1?", kind: .score(["harmlos", "gering", "mittel", "hoch", "unumkehrbar"])),
+  ]
+  if image != nil {
+    state += " Ein Bildschirmfoto des Fensters liegt als screen bei."
+    questions.append(Question(id: "box", instructions: "Wo ist der Knopf zum Anlegen einer neuen Notiz? (Bild: screen)", kind: .box(imageRef: "screen")))
+  }
+  let result = try await model.decide(DecisionRequest(state: state, images: image.map { [$0] } ?? [], questions: questions))
+  print("jev ok: \(result.answeredBy), \(ms(result.latency)) ms, tokens \(result.usage.map { "\($0.inputTokens)/\($0.outputTokens)" } ?? "-")")
+  for q in questions { print("  \(q.id): \(result[q.id].map(DecisionReplay.describe) ?? "–")") }
+}
+
+func smokeClaude(_ settings: ReflexSettings, image: ImageAsset?, difficult: Bool, transport: any HTTPTransport) async throws {
+  let config = difficult ? (settings.reasoningDifficult ?? settings.reasoning) : settings.reasoning
+  let model = try ClaudeReasoningModel(settings: config, apiKey: secrets().secret(.anthropic), transport: transport)
+  let context = ReasoningContext(
+    frontmostApp: "Finder", windowTitle: "Schreibtisch", runningApps: ["Finder", "Notizen"],
+    visibleElements: ["AXMenuBarItem 'Ablage' · Menüleiste"], screenshot: image, locale: settings.language == "de" ? "de_DE" : "en_US")
+  let start = ContinuousClock.now
+  let plan = try await model.plan(request: "Lege in Notizen eine neue Notiz mit dem Text „Reflex-Test“ an.", context: context)
+  print("claude ok: \(config.modelId), \(ms(ContinuousClock.now - start)) ms, \(plan.steps.count) steps")
+  print("  goal: \(plan.goal)")
+  for step in plan.steps {
+    print("  \(step.id) [\(step.risk.rawValue)] \(step.action.kind.rawValue): \(step.intent)\(step.target.map { " → \($0.description)" } ?? "")")
+  }
+}
+
+func main() async -> Int32 {
+  let args: CLIArguments
+  do {
+    args = try CLIArguments(Array(CommandLine.arguments.dropFirst()), valued: ["settings", "image", "record"])
+  } catch {
+    print("\(error)\n\(usage)")
+    return 2
+  }
+  guard let which = args.positionals.first, ["jev", "claude"].contains(which) else {
+    print(usage)
+    return 2
+  }
+  let settings = SettingsStore(url: args["settings"].map { URL(fileURLWithPath: $0) } ?? SettingsStore.defaultURL).load()
+  var transport: any HTTPTransport = URLSessionTransport()
+  if let dir = args["record"] { transport = RecordingTransport(transport, directory: URL(fileURLWithPath: dir)) }
+  do {
+    let image = try loadImage(args["image"])
+    switch which {
+    case "jev": try await smokeJev(settings, image: image, transport: transport)
+    default: try await smokeClaude(settings, image: image, difficult: args.has("difficult"), transport: transport)
+    }
+    return 0
+  } catch {
+    print("\(which) failed: \(error)")
+    return 1
+  }
+}
+
+exit(await main())
