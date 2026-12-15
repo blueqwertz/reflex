@@ -62,7 +62,7 @@ public final class CommandPanel: NSPanel {
   /// The bar's size with one line of text.
   public static let size = NSSize(width: 640, height: 56)
   /// The bar grows downward with more lines up to this height, then the text scrolls.
-  public static let maxHeight: CGFloat = 56 + 5 * 25
+  public static let maxHeight: CGFloat = 56 + 4 * 25
   /// Room around the bar for its shadow.
   static let margin: CGFloat = 24
   /// The window keeps this size; the bar is drawn at its top and only the bar grows, so the
@@ -145,17 +145,23 @@ public final class CommandPanel: NSPanel {
 struct CommandPanelView: View {
   @Bindable var model: CommandPanelModel
   @FocusState private var focused: Bool
-  /// Height of the bar's content, measured; the bar's frame follows it with an animation.
-  @State private var contentHeight: CGFloat = CommandPanel.size.height
+  /// Height of the text (field or live transcript), measured inside the scroll view.
+  @State private var textHeight: CGFloat = Self.lineHeight
 
   private static let font = Font.system(size: 20)
   private static let lineHeight: CGFloat = 25
+  private static let maxLines: CGFloat = 5
   private static let verticalPadding = (CommandPanel.size.height - lineHeight) / 2
+
+  /// The visible text area: grows with the text up to `maxLines`, then the text scrolls.
+  private var textAreaHeight: CGFloat {
+    min(max(textHeight, Self.lineHeight), Self.lineHeight * Self.maxLines)
+  }
 
   var body: some View {
     // Top-aligned rows: a new line extends the bar downward while the icon, the first line and
-    // the top edge stay where they are. The bar's height animates and clips the content, so a new
-    // line slides into view.
+    // the top edge stay where they are. Field and live transcript share one scroll view, so they
+    // scroll together; it is anchored at the bottom, so the newest line stays in view.
     HStack(alignment: .top, spacing: 10) {
       Image(systemName: model.isListening ? "waveform" : "sparkle")
         .font(.system(size: 18, weight: .medium))
@@ -163,33 +169,39 @@ struct CommandPanelView: View {
         .symbolEffect(.variableColor.iterative, isActive: model.isListening)
         .contentTransition(.symbolEffect(.replace))
         .frame(height: Self.lineHeight)
-      ZStack(alignment: .topLeading) {
-        // axis: .vertical keeps the field backed by a text view focused or not, and lets it wrap.
-        // While dictating, its text is invisible and the transcript below draws the same words.
-        TextField(
-          "", text: $model.text,
-          prompt: model.showsTranscript ? Text("") : Text("Was soll ich tun?"),
-          axis: .vertical)
-          .textFieldStyle(.plain)
-          .font(Self.font)
-          .foregroundStyle(model.showsTranscript ? Color.clear : Color.primary)
-          .lineLimit(1...5)
-          .focused($focused)
-          .onSubmit { model.submit() }
-          .onChange(of: model.text) { _, text in
-            // Return may arrive as a newline in a vertical field: treat it as submit.
-            guard text.contains("\n") else { return }
-            model.text = text.replacingOccurrences(of: "\n", with: "")
-            model.submit()
-          }
-        if model.showsTranscript {
-          LiveTranscript(committed: model.text, provisional: model.provisional, refining: model.isRefining)
+      ScrollView(.vertical) {
+        ZStack(alignment: .topLeading) {
+          // axis: .vertical keeps the field backed by a text view focused or not, and lets it
+          // wrap; it grows to its full height and the scroll view clips it. While dictating its
+          // text is invisible and the transcript draws the same words.
+          TextField(
+            "", text: $model.text,
+            prompt: model.showsTranscript ? Text("") : Text("Was soll ich tun?"),
+            axis: .vertical)
+            .textFieldStyle(.plain)
             .font(Self.font)
-            .lineLimit(1...5)
-            .allowsHitTesting(false)
+            .foregroundStyle(model.showsTranscript ? Color.clear : Color.primary)
+            .focused($focused)
+            .onSubmit { model.submit() }
+            .onChange(of: model.text) { _, text in
+              // Return may arrive as a newline in a vertical field: treat it as submit.
+              guard text.contains("\n") else { return }
+              model.text = text.replacingOccurrences(of: "\n", with: "")
+              model.submit()
+            }
+          if model.showsTranscript {
+            LiveTranscript(committed: model.text, provisional: model.provisional, refining: model.isRefining)
+              .font(Self.font)
+              .allowsHitTesting(false)
+          }
         }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { textHeight = $0 }
       }
-      .frame(maxWidth: .infinity, alignment: .leading)
+      .defaultScrollAnchor(.bottom)
+      .scrollIndicators(textHeight > Self.lineHeight * Self.maxLines ? .automatic : .never)
+      .scrollBounceBehavior(.basedOnSize)
+      .frame(height: textAreaHeight, alignment: .top)
       if let status = model.status {
         Text(status)
           .font(.callout)
@@ -201,14 +213,11 @@ struct CommandPanelView: View {
     }
     .padding(.horizontal, 18)
     .padding(.vertical, Self.verticalPadding)
-    .fixedSize(horizontal: false, vertical: true)
-    .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { contentHeight = $0 }
-    .frame(width: CommandPanel.size.width, alignment: .top)
-    .frame(height: min(max(contentHeight, CommandPanel.size.height), CommandPanel.maxHeight), alignment: .top)
+    .frame(width: CommandPanel.size.width, height: textAreaHeight + 2 * Self.verticalPadding, alignment: .top)
     .clipShape(.rect(cornerRadius: 16))
     .glassEffect(.regular, in: .rect(cornerRadius: 16))
     .shadow(color: .black.opacity(0.18), radius: 14, y: 6)
-    .animation(.smooth(duration: 0.28), value: contentHeight)
+    .animation(.smooth(duration: 0.28), value: textAreaHeight)
     .padding(CommandPanel.margin)
     .frame(width: CommandPanel.windowSize.width, height: CommandPanel.windowSize.height, alignment: .top)
     .onChange(of: model.focusToken) { focused = true }
