@@ -58,7 +58,7 @@ public actor CohereSpeechToText: SpeechToText {
       audio: samples, models: models,
       language: language,
       transcriptMode: options.mode == .clean ? .clean : .verbatim)
-    let words: [ReflexCore.WordTiming]? = result.wordTimings?.map { (w: FluidAudio.WordTiming) in
+    let words: [ReflexCore.WordTiming]? = result.wordTimings?.map { w in
       ReflexCore.WordTiming(text: w.word, start: w.startTime, end: w.endTime)
     }
     return Transcript(
