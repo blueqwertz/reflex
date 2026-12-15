@@ -106,7 +106,7 @@ Alle Quellen mit Lizenz und Zweck: [`docs/SOURCES.md`](docs/SOURCES.md). Lokal h
 
 ## 📚 Dokumentation
 
-Die vollständige Spezifikation (Architektur, Jev-API, Plan-Schema, Eskalationsregeln, UI, Stolperfallen, Benchmarks) steht in **[`docs/HANDOFF.md`](docs/HANDOFF.md)**, die Referenz-Projekte in [`docs/SOURCES.md`](docs/SOURCES.md), und was wir daraus übernehmen in [`docs/REUSE-ANALYSIS.md`](docs/REUSE-ANALYSIS.md).
+Die vollständige Spezifikation (Architektur, Jev-API, Plan-Schema, Eskalationsregeln, UI, Stolperfallen, Benchmarks) steht in **[`docs/HANDOFF.md`](docs/HANDOFF.md)**, der Ausführungsplan in [`docs/EXECUTION-PLAN.md`](docs/EXECUTION-PLAN.md), die Referenz-Projekte in [`docs/SOURCES.md`](docs/SOURCES.md), und was wir daraus übernehmen in [`docs/REUSE-ANALYSIS.md`](docs/REUSE-ANALYSIS.md).
 
 ---
 
