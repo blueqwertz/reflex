@@ -46,6 +46,8 @@ Every change carries `// REFLEX PATCH: <reason>` in the source.
    arrowhead with a shallow notch and rounded corners in the same source frame (the reference PNG
    is not shipped, so this fallback glyph is what users see), and
    `SoftwareCursorView` sets `contentsScale` from the window's backing scale (Mac test 2.9).
+   `drawPointer` shifts the glyph so its rotated tip always sits on `tipAnchor`, the point the
+   panel places on the click target.
 
 The now unused upstream helpers `visualCursorEnabled(environment:)`,
 `visualCursorBurstFloor(environment:)` and `visualCursorObservationFileURL(environment:)`

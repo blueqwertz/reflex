@@ -199,7 +199,23 @@ enum SoftwareCursorGlyphRenderer {
         )
         let outerPath = pointerPath(in: pointerRect)
 
+        // REFLEX PATCH: pin the arrow's tip to the window's tip anchor. The panel is placed so
+        // that tipAnchor sits on the target point, but the glyph rotated around its body centre,
+        // so the visible tip drifted ~20 pt from where the click lands. Build the same transform
+        // as below, see where the tip ends up, and shift the whole glyph onto the anchor.
+        let glyphTransform = CGAffineTransform.identity
+            .translatedBy(x: boundsMidpoint.x + cursorBodyOffset.dx, y: boundsMidpoint.y + cursorBodyOffset.dy)
+            .rotated(by: rotation)
+            .scaledBy(x: 1 - (clickProgress * 0.04), y: 1 + (clickProgress * 0.02))
+            .translatedBy(x: -(boundsMidpoint.x + cursorBodyOffset.dx), y: -(boundsMidpoint.y + cursorBodyOffset.dy))
+            .translatedBy(x: center.x, y: center.y)
+            .rotated(by: SoftwareCursorGlyphMetrics.pointerArtworkRotation)
+            .translatedBy(x: -center.x, y: -center.y)
+        let drawnTip = pointerTip(in: pointerRect).applying(glyphTransform)
+        let anchor = SoftwareCursorGlyphMetrics.tipAnchor
+
         context.saveGState()
+        context.translateBy(x: anchor.x - drawnTip.x, y: anchor.y - drawnTip.y)
         context.translateBy(
             x: boundsMidpoint.x + cursorBodyOffset.dx,
             y: boundsMidpoint.y + cursorBodyOffset.dy
@@ -240,6 +256,14 @@ enum SoftwareCursorGlyphRenderer {
     // looked notched (straight lines) or blobby (smoothed). Draw a clean arrowhead in the same
     // source frame instead: tip at the bottom (heading -96.5°, see proceduralContourNeutralHeading),
     // back corners top-left and right, a shallow notch between them, slightly rounded corners.
+    // REFLEX PATCH: the tip vertex of `pointerPath`, in the same unrotated frame.
+    private static func pointerTip(in rect: CGRect) -> CGPoint {
+        CGPoint(
+            x: rect.minX + ((13.5 - 10) / (38 - 10) * rect.width),
+            y: rect.minY + ((10.5 - 10) / (39 - 10) * rect.height)
+        )
+    }
+
     private static func pointerPath(in rect: CGRect) -> NSBezierPath {
         let sourceMinX: CGFloat = 10
         let sourceMaxX: CGFloat = 38
