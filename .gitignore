@@ -1,0 +1,8 @@
+references/
+.tmp/
+.DS_Store
+xcuserdata/
+DerivedData/
+*.xcodeproj/
+build/
+.build/
