@@ -68,13 +68,42 @@ enum ClaudePlanSchema {
     "steps": ["type": "array", "items": step, "description": "The steps in order."],
   ])
 
+  // Strict tool use allows at most 16 union-typed parameters per request. A step already carries
+  // 14 (action 10, target 2, step 2), so the patch's own fields are plain: an empty string or an
+  // empty list means "not set" and `normalized` turns them back into nil.
   static let patch: JSONValue = object([
     "decision": enumeration(["patch", "ask", "abort"], "patch: replace the rest of the plan. ask: ask the user a question. abort: stop."),
-    "fromStepId": nullable(string("patch: id of the first step to replace (usually the current step).")),
-    "steps": nullable(["type": "array", "items": step, "description": "patch: the new steps from fromStepId on."]),
-    "question": nullable(string("ask: the question for the user, in the user's language.")),
-    "reason": nullable(string("Why, in one sentence, in the user's language.")),
+    "fromStepId": string("patch: id of the first step to replace (usually the current step); empty otherwise."),
+    "steps": ["type": "array", "items": step, "description": "patch: the new steps from fromStepId on; empty otherwise."],
+    "question": string("ask: the question for the user, in the user's language; empty otherwise."),
+    "reason": string("Why, in one sentence, in the user's language."),
   ])
+
+  /// Maps the plain patch fields back to optionals (empty string or list = not set).
+  static func normalized(_ patch: PlanPatch) -> PlanPatch {
+    func clean(_ s: String?) -> String? {
+      guard let s, !s.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
+      return s
+    }
+    var p = patch
+    p.fromStepId = clean(p.fromStepId)
+    p.question = clean(p.question)
+    p.reason = clean(p.reason)
+    if p.steps?.isEmpty == true { p.steps = nil }
+    return p
+  }
+
+  /// Number of union-typed (`anyOf`) parameters in a schema, as the API counts them.
+  static func unionCount(_ schema: JSONValue) -> Int {
+    switch schema {
+    case .object(let o):
+      return (o["anyOf"] != nil ? 1 : 0) + o.values.reduce(0) { $0 + unionCount($1) }
+    case .array(let a):
+      return a.reduce(0) { $0 + unionCount($1) }
+    default:
+      return 0
+    }
+  }
 
   static func tool(name: String, description: String, schema: JSONValue) -> JSONValue {
     ["name": .string(name), "description": .string(description), "input_schema": schema, "strict": true]

@@ -97,6 +97,22 @@ import Testing
     #expect(kinds == ActionKind.allCases.map(\.rawValue))
   }
 
+  // The API rejects a strict tool with more than 16 union-typed parameters (400 on every repair
+  // in the Mac test, because the patch nested a full step plus four nullable fields).
+  @Test func strictToolsStayWithinUnionLimit() {
+    #expect(ClaudePlanSchema.unionCount(ClaudePlanSchema.plan) <= 16)
+    #expect(ClaudePlanSchema.unionCount(ClaudePlanSchema.patch) <= 16)
+  }
+
+  @Test func emptyPatchFieldsBecomeNil() {
+    let patch = ClaudePlanSchema.normalized(
+      PlanPatch(decision: .abort, fromStepId: "", steps: [], question: " ", reason: "Geht nicht"))
+    #expect(patch.fromStepId == nil)
+    #expect(patch.steps == nil)
+    #expect(patch.question == nil)
+    #expect(patch.reason == "Geht nicht")
+  }
+
   @Test func invalidPlanIsSentBackOnceThenAccepted() async throws {
     let transport = FakeTransport([try Self.ok("plan-invalid-response.json"), try Self.ok("plan-response.json")])
     let plan = try await model(transport).plan(request: "x", context: ReasoningContext())

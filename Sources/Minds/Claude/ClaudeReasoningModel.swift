@@ -74,7 +74,7 @@ public struct ClaudeReasoningModel: ReasoningModel {
       ClaudePlanSchema.repairToolDefinition, name: ClaudePlanSchema.repairTool,
       content: Self.userContent(prompt, screenshot: request.context.screenshot)
     ) { input in
-      let patch = try input.decode(PlanPatch.self)
+      let patch = ClaudePlanSchema.normalized(try input.decode(PlanPatch.self))
       try patch.validate(against: request.plan)
       return patch
     }
