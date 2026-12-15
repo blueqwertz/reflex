@@ -1,0 +1,42 @@
+# Vendor/AtdDriver
+
+Computer-use driver taken 1:1 from **Atd**.
+
+| | |
+|---|---|
+| Repository | https://github.com/JUNERDD/Atd |
+| Commit | `c35e749e` |
+| License | MIT (Copyright (c) 2026 JUNER), text in `/THIRD_PARTY_NOTICES.md` |
+| Vendored on | 2026-12-15 |
+
+## Files
+
+| Here | Upstream |
+|---|---|
+| `Sources/AIComputerDriverKit/` | `apps/macos/Sources/AIComputerDriverKit/` (unchanged) |
+| `Sources/AIComputerDriver/` | `apps/macos/Sources/AIComputerDriver/` (unchanged) |
+| `Sources/ReflexDriverCLI/main.swift` | `apps/macos/Sources/AtdComputerDriverCLI/main.swift` (unchanged, directory renamed) |
+| `Package.swift` | written for Reflex; settings mirror upstream `apps/macos/Package.swift` |
+
+Renames that are not code changes: the executable product is called `reflex-driver` (upstream
+`atd-computer-driver`), its target `ReflexDriverCLI` (upstream `AtdComputerDriverCLI`).
+
+Not vendored but adapted on the host side (lives in Reflex's own `Sources/DriverHost/`, not here):
+`apps/macos/Sources/AIShell/Computer/Engines/Driver/DriverClient.swift`, `DriverProcess.swift`
+and `apps/macos/Sources/AICore/Computer/Native/DriverFrameCodec.swift`.
+
+## Patches
+
+Every change is marked in code with `// REFLEX PATCH: <reason>`.
+
+_None yet._
+
+Known upstream strings left as they are (no functional effect for Reflex):
+- `DriverLog.computer` logs under subsystem `com.junerdd.ai`, stderr lines are prefixed
+  `[atd-computer-driver]`.
+- The generation is read from `AI_COMPUTER_DRIVER_GENERATION`; Reflex's `DriverHost` sets it.
+
+## Updating
+
+Only deliberately: diff upstream `apps/macos/Sources/AIComputerDriver{,Kit}` between `c35e749e`
+and the new commit, re-apply the patches listed above, update the commit here.
