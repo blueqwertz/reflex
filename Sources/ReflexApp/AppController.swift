@@ -29,6 +29,7 @@ final class AppController {
   var voice: VoiceInput?
   /// Driver, perception and actuation, created on the first task (`AppController+Task.swift`).
   var pipeline: Pipeline?
+  let windows = WindowRegistry()
 
   init() {
     settings = settingsStore.load()
