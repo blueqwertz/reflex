@@ -106,34 +106,41 @@ struct CommandPanelView: View {
   @FocusState private var focused: Bool
 
   var body: some View {
-    VStack(alignment: .leading, spacing: 4) {
-      HStack(spacing: 10) {
-        Image(systemName: model.isListening ? "waveform" : "sparkle")
-          .font(.system(size: 18, weight: .medium))
-          .foregroundStyle(model.isListening ? Color.orange : Color.secondary)
-          .symbolEffect(.variableColor.iterative, isActive: model.isListening)
-        ZStack(alignment: .leading) {
-          TextField("Was soll ich tun?", text: $model.text)
-            .textFieldStyle(.plain)
+    // One row at a fixed height: a status line below the field grew the SwiftUI content to 70 pt
+    // while the panel stayed 56 pt, which pushed the text off center. The status sits at the
+    // trailing end of the row instead.
+    HStack(spacing: 10) {
+      Image(systemName: model.isListening ? "waveform" : "sparkle")
+        .font(.system(size: 18, weight: .medium))
+        .foregroundStyle(model.isListening ? Color.orange : Color.secondary)
+        .symbolEffect(.variableColor.iterative, isActive: model.isListening)
+      ZStack(alignment: .leading) {
+        TextField("Was soll ich tun?", text: $model.text)
+          .textFieldStyle(.plain)
+          .font(.system(size: 20))
+          .focused($focused)
+          .onSubmit { model.submit() }
+        if !model.provisional.isEmpty {
+          // The provisional tail, drawn after the committed text in a lighter tone.
+          (Text(model.text.isEmpty ? "" : model.text + " ").foregroundColor(.clear)
+            + Text(model.provisional).foregroundColor(.secondary))
             .font(.system(size: 20))
-            .focused($focused)
-            .onSubmit { model.submit() }
-          if !model.provisional.isEmpty {
-            // The provisional tail, drawn after the committed text in a lighter tone.
-            (Text(model.text.isEmpty ? "" : model.text + " ").foregroundColor(.clear)
-              + Text(model.provisional).foregroundColor(.secondary))
-              .font(.system(size: 20))
-              .lineLimit(1)
-              .allowsHitTesting(false)
-          }
+            .lineLimit(1)
+            .allowsHitTesting(false)
         }
       }
+      .frame(maxWidth: .infinity, alignment: .leading)
       if let status = model.status {
-        Text(status).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+        Text(status)
+          .font(.callout)
+          .foregroundStyle(.secondary)
+          .lineLimit(1)
+          .truncationMode(.middle)
+          .frame(maxWidth: 220, alignment: .trailing)
       }
     }
     .padding(.horizontal, 18)
-    .frame(width: CommandPanel.size.width, height: model.status == nil ? 56 : 70)
+    .frame(width: CommandPanel.size.width, height: CommandPanel.size.height)
     .glassEffect(.regular, in: .rect(cornerRadius: 16))
     .onChange(of: model.focusToken) { focused = true }
   }
