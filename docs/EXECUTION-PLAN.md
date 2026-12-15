@@ -74,6 +74,29 @@
 - [x] (28fcb50) **6.2 `[vps]`** Replay-Tool: DecisionLog gegen ein anderes `DecisionModel` laufen lassen.
 - [ ] **6.3 `[mac]`** Abschlusstest, Testanleitung für Menschen.
 
+## Phase 7: Schnelle Planung
+
+Befund (DecisionLog 15.12.2026, 13 Pläne mit `claude-sonnet-5-5`, effort `medium`, Screenshot + 80 Elemente): Planen dauert 2,6–9,1 s, Median ~3 s, bei Aufgaben von 5–9 s Gesamtzeit. Die Planung ist damit der größte Einzelposten; Jev-Schritte kosten je ~0,5–1 s. Ziel: **Planen im Median < 1,5 s, wiederholte Befehle < 0,1 s**, ohne schlechtere Pläne.
+
+Wo die Zeit hingeht: (a) Modellwahl und Denkaufwand (Sonnet mit adaptivem Denken schreibt Denk-Tokens vor dem Tool-Call), (b) Eingabe (Screenshot ~1.500 Tokens + Systemprompt + Tool-Schema, nichts davon gecacht), (c) Ausgabe (der Plan als JSON, ~300–800 Tokens), (d) Arbeit vor dem Call (AX-Snapshot, Screenshot, TLS-Aufbau), die erst nach dem Absenden beginnt.
+
+Hebel, in dieser Reihenfolge:
+- **Schnelles Planungsmodell.** Eigene Rolle `planner` (Standard `claude-haiku-5-5`, effort `low`). Haiku 5.5 kostet ein Zwanzigstel von Sonnet, hat kürzere Zeit bis zum ersten Token und höhere Ausgaberate. Sonnet bleibt `reasoning` für Reparaturen und als Rückfall, wenn der schnelle Plan ungültig ist oder der Call scheitert; Opus bleibt für schwierige Reparaturen. Haiku 5.5 hat keinen serverseitigen Fallback, also ohne `fallbacks`/Beta.
+- **Prompt-Caching.** Tools + Systemprompt sind fest (≥ 512 Tokens, Mindestgröße der aktuellen Modelle), daher `cache_control` auf dem Systemblock; Zeit und Zustand stehen erst in der Nutzernachricht. Nutzung (Eingabe, Cache-Lesen, Ausgabe) ins Log.
+- **Weniger Eingabe.** Screenshot beim ersten Plan abschaltbar (`planScreenshot`), Reparaturen behalten ihn; Elementliste begrenzt.
+- **Vorarbeit beim Öffnen des Panels.** Sobald ⌥Space oder rechte ⌥ das Panel öffnet: TLS-Verbindung zur API vorwärmen und den Kontext (Vorderste App, AX-Umriss, Screenshot) vorab erfassen; der Plan-Call nimmt ihn, wenn er < 10 s alt ist und dieselbe App vorne ist.
+- **Plan-Cache.** Erfolgreich ausgeführte Pläne ohne `irreversible`-Schritt werden unter (normalisierte Anfrage, vorderste App) gespeichert; derselbe Befehl läuft dann ohne Modell-Call. Jev prüft jeden Schritt wie sonst; scheitert ein Plan aus dem Cache, fliegt er raus und es wird neu geplant.
+- Später, falls nötig: Plan streamen und den ersten Schritt (meist `open_app`) starten, bevor der Rest da ist; Fast Mode (nur Opus, teuer) nicht.
+
+- [ ] **7.1 `[mac]` Plan-Bench.** `reflex-smoke planbench`: feste Anfragen mit Kontexten (Benchmark §10 + echte Befehle aus dem Log), Varianten abwechselnd, je Variante Median/p90 der Zeit, Tokens (inkl. Cache-Lesen), gültige Pläne, Pläne nebeneinander zum Vergleich. Baseline: Sonnet `medium` wie heute.
+- [ ] **7.2 `[vps]` Claude-Adapter:** Parameter `thinking` (adaptive/disabled), `cache_control` auf dem Systemblock, Nutzung pro Call ins Log.
+- [ ] **7.3 `[vps]` Rolle `planner`** in Einstellungen (Standard Haiku 5.5, effort `low`), Orchestrator plant mit `planner` und fällt auf `reasoning` zurück; Einstellungsfenster; Tests.
+- [ ] **7.4 `[vps]` `planScreenshot`** und Elementgrenze für den ersten Plan, Standard nach Messung aus 7.1.
+- [ ] **7.5 `[vps]` Vorarbeit beim Panel-Öffnen:** API-Verbindung vorwärmen, Kontext vorab erfassen und wiederverwenden.
+- [ ] **7.6 `[vps]` Plan-Cache** mit Tests (Treffer, Fehlschlag löscht, kein Cache bei `irreversible`).
+- [ ] **7.7 `[mac]` Messung nachher.** Plan-Bench alt gegen neu im selben Lauf, Ergebnis in `docs/BENCHMARKS.md`.
+  - **Abnahme:** Median Planen < 1,5 s, kein Rückgang bei gültigen Plänen auf dem Bench.
+
 ## Arbeitsweise
 
 - Pro Schritt ein Commit, pro Phase ein PR. Übergabe-Notiz nach `CLAUDE.md` (`.handoff/<task>.md`), sobald zwischen VPS und Mac gewechselt wird.
