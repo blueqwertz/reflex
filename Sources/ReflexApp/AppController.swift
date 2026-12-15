@@ -157,17 +157,25 @@ final class AppController {
       (AgentStatus(phase: .checking, activity: "Prüfe Ergebnis…", mind: .system1), 4.5),
       (AgentStatus(phase: .done, activity: "Fertig"), 6),
     ]
+    guard currentTask == nil else { return }
     let presenter = self.presenter
-    Task { @MainActor in
-      var elapsed = 0.0
-      for (status, at) in steps {
-        try? await Task.sleep(for: .seconds(at - elapsed))
-        elapsed = at
-        presenter.show(status)
+    // Runs as the current task so Stop and the kill switch cancel it like a real one (§9 M1).
+    currentTask = Task { @MainActor [weak self] in
+      defer { self?.currentTask = nil }
+      do {
+        var elapsed = 0.0
+        for (status, at) in steps {
+          try await Task.sleep(for: .seconds(at - elapsed))
+          elapsed = at
+          presenter.show(status)
+        }
+        try await Task.sleep(for: .seconds(2.5))
+        let ok = await presenter.confirm("Senden an Anna?")
+        try Task.checkCancellation()
+        presenter.show(AgentStatus(phase: ok ? .done : .stopped, activity: ok ? "Bestätigt" : "Abgebrochen"))
+      } catch {
+        presenter.show(AgentStatus(phase: .stopped, activity: "Gestoppt"))
       }
-      try? await Task.sleep(for: .seconds(2.5))
-      let ok = await presenter.confirm("Senden an Anna?")
-      presenter.show(AgentStatus(phase: ok ? .done : .stopped, activity: ok ? "Bestätigt" : "Abgebrochen"))
     }
   }
 }
