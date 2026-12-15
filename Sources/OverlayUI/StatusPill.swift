@@ -5,7 +5,14 @@ import SwiftUI
 @MainActor
 @Observable
 public final class StatusPillModel {
-  public var status = AgentStatus(phase: .planning, activity: "")
+  public var status = AgentStatus(phase: .planning, activity: "") {
+    didSet { updateThinking() }
+  }
+  /// While System 2 plans or repairs, the activity word changes every few seconds ("Überlege…",
+  /// "Wäge ab…", …) so a long call does not look stuck, like Claude's thinking words.
+  private(set) var thinkingWord: String?
+  private var thinkingTask: Task<Void, Never>?
+  private var thinkingPhase: AgentPhase?
   /// Set while a risky step waits for the user: "Senden an Anna?"
   public var confirmPrompt: String?
   public var showMindBadge = true
@@ -17,6 +24,55 @@ public final class StatusPillModel {
   public init() {}
 
   var dot: StatusDot { confirmPrompt == nil ? StatusDot(status) : .waiting }
+
+  /// The pill's text: the confirmation prompt, else the status line with the changing thinking
+  /// word in place of the activity.
+  var line: String {
+    if let confirmPrompt { return confirmPrompt }
+    guard let word = thinkingWord else { return status.line }
+    return status.target.map { "\(word) · \($0)" } ?? word
+  }
+
+  private func updateThinking() {
+    let phase: AgentPhase? = status.phase == .planning || status.phase == .repairing ? status.phase : nil
+    guard phase != thinkingPhase else { return }
+    thinkingPhase = phase
+    thinkingTask?.cancel()
+    thinkingTask = nil
+    thinkingWord = nil
+    guard let phase else { return }
+    let words = ThinkingWords.list(repairing: phase == .repairing, german: german)
+    // The first word is the plain one ("Plane…"), then a shuffled round of the others.
+    thinkingTask = Task { [weak self] in
+      var order = words.dropFirst().shuffled()
+      while !Task.isCancelled {
+        try? await Task.sleep(for: .seconds(Double.random(in: 2.2...3.2)))
+        guard !Task.isCancelled, let self else { return }
+        if order.isEmpty { order = words.dropFirst().shuffled() }
+        self.thinkingWord = order.removeFirst()
+      }
+    }
+  }
+}
+
+/// Words the pill cycles through while a model thinks.
+enum ThinkingWords {
+  static func list(repairing: Bool, german: Bool) -> [String] {
+    switch (repairing, german) {
+    case (false, true):
+      ["Plane…", "Überlege…", "Denke nach…", "Wäge ab…", "Sortiere Schritte…", "Tüftle…",
+       "Kombiniere…", "Grüble…", "Lege mir das zurecht…", "Sehe mir das an…", "Fädle ein…"]
+    case (true, true):
+      ["Denke neu nach…", "Suche einen anderen Weg…", "Plane um…", "Probiere es anders…",
+       "Schaue genauer hin…", "Überlege neu…", "Korrigiere den Plan…"]
+    case (false, false):
+      ["Planning…", "Thinking…", "Pondering…", "Weighing options…", "Sorting steps…", "Tinkering…",
+       "Puzzling it out…", "Mulling…", "Lining things up…", "Taking a look…"]
+    case (true, false):
+      ["Rethinking…", "Finding another way…", "Replanning…", "Trying it differently…",
+       "Looking closer…", "Adjusting the plan…"]
+    }
+  }
 }
 
 /// The dark pill at the top center of the screen (§7). Its own non-activating panel: it takes
@@ -72,7 +128,7 @@ struct StatusPillView: View {
   @Bindable var model: StatusPillModel
 
   /// Text shown in the pill; a change animates the text and the pill's width.
-  private var line: String { model.confirmPrompt ?? model.status.line }
+  private var line: String { model.line }
 
   var body: some View {
     HStack(spacing: 10) {

@@ -9,6 +9,7 @@ extension AppController {
       guard let self else { return }
       try self.settingsStore.save(new)
       self.settings = new
+      self.voice?.update(settings: new)
       self.log.notice("settings saved")
     }
     let view = SettingsView(model: model) { [weak self] in self?.onboarding.show() }

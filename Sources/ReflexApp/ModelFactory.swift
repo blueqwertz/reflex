@@ -51,4 +51,11 @@ enum ModelFactory {
       throw Failure.unknownProvider(role: "reasoning", provider: model.provider)
     }
   }
+
+  /// The fast model that cleans dictated commands (`ReflexSettings.cleanupModel`); nil when off
+  /// or its key is missing.
+  static func cleaner(_ settings: ReflexSettings, secrets: any SecretStore) -> (any TranscriptCleaning)? {
+    guard let model = settings.cleanupModel else { return nil }
+    return (try? reasoning(model, secrets: secrets)) as? any TranscriptCleaning
+  }
 }

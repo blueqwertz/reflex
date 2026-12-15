@@ -11,6 +11,8 @@ public final class CommandPanelModel {
   public var text = ""
   public var provisional = ""
   public var isListening = false
+  /// A fast model is fixing misheard words; the transcript stays drawn so the change animates.
+  public var isRefining = false
   /// Status line while a task runs and the panel is open (alternative to the pill, §7).
   public var status: String?
   /// Set by the panel when it is shown, so the text field takes focus.
@@ -37,8 +39,13 @@ public final class CommandPanelModel {
     text = ""
     provisional = ""
     isListening = false
+    isRefining = false
     status = nil
   }
+
+  /// While dictating (and while the transcript is being cleaned) the panel draws the text itself,
+  /// so new and changed words can animate; the text field underneath stays invisible.
+  var showsTranscript: Bool { isListening || isRefining || !provisional.isEmpty }
 
   public func submit() {
     let request = (text + (provisional.isEmpty ? "" : " " + provisional))
@@ -52,13 +59,23 @@ public final class CommandPanelModel {
 /// all Spaces (§7). It becomes key so the text field gets typing, but never activates Reflex, so
 /// the app in front stays the frontmost app (that is the app the task usually targets).
 public final class CommandPanel: NSPanel {
+  /// The bar's size with one line of text.
   public static let size = NSSize(width: 640, height: 56)
+  /// The bar grows downward with more lines up to this height, then the text scrolls.
+  public static let maxHeight: CGFloat = 56 + 5 * 25
+  /// Room around the bar for its shadow.
+  static let margin: CGFloat = 24
+  /// The window keeps this size; the bar is drawn at its top and only the bar grows, so the
+  /// top edge, the icon and the first line never move. The transparent rest lets clicks through.
+  static var windowSize: NSSize {
+    NSSize(width: size.width + 2 * margin, height: maxHeight + 2 * margin)
+  }
   public let model: CommandPanelModel
 
   public init(model: CommandPanelModel) {
     self.model = model
     super.init(
-      contentRect: NSRect(origin: .zero, size: Self.size),
+      contentRect: NSRect(origin: .zero, size: Self.windowSize),
       styleMask: [.nonactivatingPanel, .borderless, .fullSizeContentView],
       backing: .buffered, defer: false)
     isFloatingPanel = true
@@ -68,11 +85,13 @@ public final class CommandPanel: NSPanel {
     isMovableByWindowBackground = true
     backgroundColor = .clear
     isOpaque = false
-    hasShadow = true
+    // The bar draws its own shadow: a window shadow would follow the whole transparent window.
+    hasShadow = false
     // Never in our own screenshots (§8.3).
     sharingType = .none
     let host = NSHostingView(rootView: CommandPanelView(model: model))
-    host.sizingOptions = [.preferredContentSize]
+    host.sizingOptions = []
+    host.frame = NSRect(origin: .zero, size: Self.windowSize)
     contentView = host
   }
 
@@ -87,10 +106,12 @@ public final class CommandPanel: NSPanel {
   public func present() {
     let screen = NSScreen.main ?? NSScreen.screens.first
     if let frame = screen?.visibleFrame {
+      // The bar's top edge where the one-line bar's top used to be; the window hangs below it.
+      let barTop = frame.minY + frame.height * 0.62 + Self.size.height
       let origin = NSPoint(
-        x: frame.midX - Self.size.width / 2,
-        y: frame.minY + frame.height * 0.62)
-      setFrameOrigin(origin)
+        x: frame.midX - Self.windowSize.width / 2,
+        y: barTop + Self.margin - Self.windowSize.height)
+      setFrame(NSRect(origin: origin, size: Self.windowSize), display: false)
     }
     makeKeyAndOrderFront(nil)
     // Focus only once the panel is key: SwiftUI drops a focus change on a window that is not key
@@ -124,27 +145,35 @@ public final class CommandPanel: NSPanel {
 struct CommandPanelView: View {
   @Bindable var model: CommandPanelModel
   @FocusState private var focused: Bool
+  /// Height of the bar's content, measured; the bar's frame follows it with an animation.
+  @State private var contentHeight: CGFloat = CommandPanel.size.height
+
+  private static let font = Font.system(size: 20)
+  private static let lineHeight: CGFloat = 25
+  private static let verticalPadding = (CommandPanel.size.height - lineHeight) / 2
 
   var body: some View {
-    // One row at a fixed height: a status line below the field grew the SwiftUI content to 70 pt
-    // while the panel stayed 56 pt, which pushed the text off center. The status sits at the
-    // trailing end of the row instead.
-    HStack(spacing: 10) {
+    // Top-aligned rows: a new line extends the bar downward while the icon, the first line and
+    // the top edge stay where they are. The bar's height animates and clips the content, so a new
+    // line slides into view.
+    HStack(alignment: .top, spacing: 10) {
       Image(systemName: model.isListening ? "waveform" : "sparkle")
         .font(.system(size: 18, weight: .medium))
         .foregroundStyle(model.isListening ? Color.orange : Color.secondary)
         .symbolEffect(.variableColor.iterative, isActive: model.isListening)
-      ZStack(alignment: .leading) {
-        // axis: .vertical keeps the field backed by a text view focused or not. The single-line
-        // field swaps its cell for a field editor on focus, which shifted the text a few points.
-        // No placeholder while the live transcript is drawn over the empty field.
+        .contentTransition(.symbolEffect(.replace))
+        .frame(height: Self.lineHeight)
+      ZStack(alignment: .topLeading) {
+        // axis: .vertical keeps the field backed by a text view focused or not, and lets it wrap.
+        // While dictating, its text is invisible and the transcript below draws the same words.
         TextField(
           "", text: $model.text,
-          prompt: model.provisional.isEmpty && !model.isListening ? Text("Was soll ich tun?") : Text(""),
+          prompt: model.showsTranscript ? Text("") : Text("Was soll ich tun?"),
           axis: .vertical)
           .textFieldStyle(.plain)
-          .font(.system(size: 20))
-          .lineLimit(1)
+          .font(Self.font)
+          .foregroundStyle(model.showsTranscript ? Color.clear : Color.primary)
+          .lineLimit(1...5)
           .focused($focused)
           .onSubmit { model.submit() }
           .onChange(of: model.text) { _, text in
@@ -153,12 +182,10 @@ struct CommandPanelView: View {
             model.text = text.replacingOccurrences(of: "\n", with: "")
             model.submit()
           }
-        if !model.provisional.isEmpty {
-          // The provisional tail, drawn after the committed text in a lighter tone.
-          (Text(model.text.isEmpty ? "" : model.text + " ").foregroundColor(.clear)
-            + Text(model.provisional).foregroundColor(.secondary))
-            .font(.system(size: 20))
-            .lineLimit(1)
+        if model.showsTranscript {
+          LiveTranscript(committed: model.text, provisional: model.provisional, refining: model.isRefining)
+            .font(Self.font)
+            .lineLimit(1...5)
             .allowsHitTesting(false)
         }
       }
@@ -169,12 +196,45 @@ struct CommandPanelView: View {
           .foregroundStyle(.secondary)
           .lineLimit(1)
           .truncationMode(.middle)
-          .frame(maxWidth: 220, alignment: .trailing)
+          .frame(maxWidth: 220, minHeight: Self.lineHeight, alignment: .trailing)
       }
     }
     .padding(.horizontal, 18)
-    .frame(width: CommandPanel.size.width, height: CommandPanel.size.height)
+    .padding(.vertical, Self.verticalPadding)
+    .fixedSize(horizontal: false, vertical: true)
+    .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { contentHeight = $0 }
+    .frame(width: CommandPanel.size.width, alignment: .top)
+    .frame(height: min(max(contentHeight, CommandPanel.size.height), CommandPanel.maxHeight), alignment: .top)
+    .clipShape(.rect(cornerRadius: 16))
     .glassEffect(.regular, in: .rect(cornerRadius: 16))
+    .shadow(color: .black.opacity(0.18), radius: 14, y: 6)
+    .animation(.smooth(duration: 0.28), value: contentHeight)
+    .padding(CommandPanel.margin)
+    .frame(width: CommandPanel.windowSize.width, height: CommandPanel.windowSize.height, alignment: .top)
     .onChange(of: model.focusToken) { focused = true }
+  }
+}
+
+/// The dictated text as it comes in: committed words in the primary color, the provisional tail
+/// lighter. New and corrected words blur in instead of jumping (SwiftUI's interpolating content
+/// transition); while a fast model cleans the transcript the text pulses softly.
+struct LiveTranscript: View {
+  let committed: String
+  let provisional: String
+  let refining: Bool
+
+  var body: some View {
+    (Text(committed)
+      + Text(committed.isEmpty || provisional.isEmpty ? "" : " ")
+      + Text(provisional).foregroundColor(.secondary))
+      .contentTransition(.interpolate)
+      .animation(.smooth(duration: 0.32), value: committed)
+      .animation(.smooth(duration: 0.32), value: provisional)
+      .phaseAnimator([false, true], trigger: refining) { content, phase in
+        content.opacity(refining && phase ? 0.55 : 1)
+      } animation: { _ in
+        refining ? .easeInOut(duration: 0.6).repeatForever(autoreverses: true) : .default
+      }
+      .frame(maxWidth: .infinity, alignment: .leading)
   }
 }

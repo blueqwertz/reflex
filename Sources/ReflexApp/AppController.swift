@@ -94,7 +94,11 @@ final class AppController {
 
   func stopTask(reason: String) {
     presenter.stopRequested()
-    guard let task = currentTask else { return }
+    guard let task = currentTask else {
+      // Nothing runs (e.g. the pill still shows a question or an error): Stop dismisses it.
+      presenter.hide()
+      return
+    }
     log.notice("stopping task: \(reason)")
     task.cancel()
   }

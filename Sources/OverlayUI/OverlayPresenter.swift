@@ -83,6 +83,9 @@ public final class OverlayPresenter: AgentPresenter {
       VirtualCursor.reset()
     } else if dot == .error {
       scheduleHide(after: 6)
+    } else if status.phase == .needsInput {
+      // The task is over; the question stays long enough to read, Stop dismisses it earlier.
+      scheduleHide(after: 20)
     }
   }
 

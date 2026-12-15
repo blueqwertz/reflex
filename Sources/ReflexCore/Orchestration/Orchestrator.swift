@@ -478,10 +478,13 @@ public actor Orchestrator {
       try Task.checkCancellation()
       await deps.presenter.update(AgentStatus(phase: .checking, activity: text.verifying, target: text.target(for: step), mind: .system1))
       guard let app = await activeApp() else { return .escalate(.postconditionFailed) }
-      var observation = try await deps.perceiver.observe(app, includeScreenshot: false)
+      // System 1 judges the result from a screenshot as well as the element outline: the outline
+      // misses what is only drawn (web pages, canvases, loaded content).
+      var observation = try await deps.perceiver.observe(
+        app, includeScreenshot: canUseImages && settings.postCheckScreenshot)
       if observation.blocked { return .escalate(.postconditionFailed) }
       // Thin AX (canvas, some Electron apps): judge from the picture instead.
-      if (observation.snapshot?.elements.count ?? 0) < 3, canUseImages {
+      if observation.screenshot == nil, (observation.snapshot?.elements.count ?? 0) < 3, canUseImages {
         observation = try await deps.perceiver.observe(app, includeScreenshot: true)
       }
       let outline = observation.snapshot.map { deps.candidates.outline(of: $0, excludingPid: deps.ownPid, limit: 60) } ?? []

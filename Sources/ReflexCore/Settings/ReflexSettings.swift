@@ -31,6 +31,10 @@ public struct ReflexSettings: Codable, Sendable, Equatable {
   public var live: LiveTranscriptionSettings
   /// Keep the transcript editable in the panel instead of sending on release.
   public var editBeforeSend: Bool
+  /// Fix misheard words (domains, app names) with a fast language model before sending.
+  public var cleanTranscripts: Bool
+  /// Model for that; nil uses the planner's model with short limits (`cleanupModel`).
+  public var transcriptCleanup: ModelSettings?
 
   // Privacy (§8.10).
   /// Bundle ids for which no screenshot and no AX text ever leaves the Mac.
@@ -41,6 +45,8 @@ public struct ReflexSettings: Codable, Sendable, Equatable {
   /// Attach a screenshot to the first plan (repairs always get one when `sendScreenshots`). Off by
   /// default: the element outline carries the plan, and the image costs ~0.2–2 s (Phase 7).
   public var planScreenshot: Bool
+  /// Send a screenshot with every post-check to System 1, not only when the element tree is thin.
+  public var postCheckScreenshot: Bool
   /// Reuse plans that succeeded for the same request in the same app, without a model call.
   public var planCache: Bool
   /// Learn from repairs and "merk dir …" requests; notes go into later prompts.
@@ -72,10 +78,13 @@ public struct ReflexSettings: Codable, Sendable, Equatable {
     speechMode: TranscriptionMode = .clean,
     live: LiveTranscriptionSettings = LiveTranscriptionSettings(),
     editBeforeSend: Bool = false,
+    cleanTranscripts: Bool = true,
+    transcriptCleanup: ModelSettings? = nil,
     blockedApps: [String] = Self.defaultBlockedApps,
     sendScreenshots: Bool = true,
     logImages: Bool = false,
     planScreenshot: Bool = false,
+    postCheckScreenshot: Bool = true,
     planCache: Bool = true,
     memory: Bool = true,
     showMindBadge: Bool = true,
@@ -98,10 +107,13 @@ public struct ReflexSettings: Codable, Sendable, Equatable {
     self.speechMode = speechMode
     self.live = live
     self.editBeforeSend = editBeforeSend
+    self.cleanTranscripts = cleanTranscripts
+    self.transcriptCleanup = transcriptCleanup
     self.blockedApps = blockedApps
     self.sendScreenshots = sendScreenshots
     self.logImages = logImages
     self.planScreenshot = planScreenshot
+    self.postCheckScreenshot = postCheckScreenshot
     self.planCache = planCache
     self.memory = memory
     self.showMindBadge = showMindBadge
@@ -133,6 +145,23 @@ public struct ReflexSettings: Codable, Sendable, Equatable {
   /// DeepSeek V4.1 Flash (1214) through OpenRouter on its fastest providers (Phase 7; plan bench
   /// 15.12.2026: median ~1 s against ~4.4 s for Sonnet, same fixture checks). Strict JSON schema,
   /// reasoning off. Risky requests, plans with an irreversible step and failures go to `reasoning`.
+  /// The model that cleans dictated commands: `transcriptCleanup`, else the planner's model with
+  /// limits for a one-line answer (no retries, a short timeout, no images). Nil when off.
+  public var cleanupModel: ModelSettings? {
+    guard cleanTranscripts else { return nil }
+    if let transcriptCleanup { return transcriptCleanup }
+    guard var model = planner else { return nil }
+    model.parameters["maxTokens"] = "300"
+    model.parameters["timeoutSeconds"] = "4"
+    model.parameters["retries"] = "0"
+    model.parameters["validationRetries"] = "0"
+    model.parameters["images"] = "off"
+    if ProviderCatalog.info(model.provider)?.api == .anthropicMessages {
+      model.parameters["effort"] = "low"
+    }
+    return model
+  }
+
   public static let defaultPlanner = ModelSettings(
     provider: "openrouter", modelId: "deepseek/deepseek-v4.1-flash-1214",
     endpoint: "https://openrouter.ai/api/v1/chat/completions",
@@ -165,8 +194,8 @@ public struct ReflexSettings: Codable, Sendable, Equatable {
 extension ReflexSettings {
   private enum CodingKeys: String, CodingKey {
     case speech, speechCommit, decision, planner, reasoning, reasoningDifficult, offeredModels, knownModels
-    case thresholdsByModel, speechLanguage, speechMode, live, editBeforeSend, blockedApps
-    case sendScreenshots, logImages, planScreenshot, planCache, memory, showMindBadge, language, maxStepsPerTask, maxRepairsPerTask
+    case thresholdsByModel, speechLanguage, speechMode, live, editBeforeSend, cleanTranscripts, transcriptCleanup, blockedApps
+    case sendScreenshots, logImages, planScreenshot, postCheckScreenshot, planCache, memory, showMindBadge, language, maxStepsPerTask, maxRepairsPerTask
     case settleDelay, maxCandidates
   }
 
@@ -196,10 +225,13 @@ extension ReflexSettings {
     speechMode = try c.decodeIfPresent(TranscriptionMode.self, forKey: .speechMode) ?? d.speechMode
     live = try c.decodeIfPresent(LiveTranscriptionSettings.self, forKey: .live) ?? d.live
     editBeforeSend = try c.decodeIfPresent(Bool.self, forKey: .editBeforeSend) ?? d.editBeforeSend
+    cleanTranscripts = try c.decodeIfPresent(Bool.self, forKey: .cleanTranscripts) ?? d.cleanTranscripts
+    transcriptCleanup = try c.decodeIfPresent(ModelSettings.self, forKey: .transcriptCleanup)
     blockedApps = try c.decodeIfPresent([String].self, forKey: .blockedApps) ?? d.blockedApps
     sendScreenshots = try c.decodeIfPresent(Bool.self, forKey: .sendScreenshots) ?? d.sendScreenshots
     logImages = try c.decodeIfPresent(Bool.self, forKey: .logImages) ?? d.logImages
     planScreenshot = try c.decodeIfPresent(Bool.self, forKey: .planScreenshot) ?? d.planScreenshot
+    postCheckScreenshot = try c.decodeIfPresent(Bool.self, forKey: .postCheckScreenshot) ?? d.postCheckScreenshot
     planCache = try c.decodeIfPresent(Bool.self, forKey: .planCache) ?? d.planCache
     memory = try c.decodeIfPresent(Bool.self, forKey: .memory) ?? d.memory
     showMindBadge = try c.decodeIfPresent(Bool.self, forKey: .showMindBadge) ?? d.showMindBadge

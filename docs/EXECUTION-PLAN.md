@@ -108,6 +108,19 @@ Ziel: Im Onboarding beliebig viele Anbieter verbinden (Anthropic, OpenAI, OpenRo
 - [x] **8.3 `[mac]` Onboarding und Einstellungen:** Abschnitt „Anbieter verbinden" mit Link zum Schlüssel; fertig erst mit Jev und mindestens einem Sprachmodell-Anbieter. Einstellungen: pro Rolle Anbieter, Modell-ID frei oder aus Vorschlägen, „Modelle laden".
   - Offen `[mensch]`: in der App durchklicken (Schlüssel eintragen, Modelle laden, Planer wechseln).
 
+## Phase 9: Rückmeldungen aus dem ersten Alltagstest (2026-12-15/16)
+
+- [x] (2b09700) **9.1 Stop und Kill-Kombi** beenden den Task: ein abgebrochener Modell-Call (`URLError.cancelled`) zählt nicht als Planer-Fehler, kein Rückfall auf System 2, keine Reparatur.
+- [x] **9.2 Stop bei „Rückfrage"/Fehler:** der Task ist dann schon fertig; Stop und Kill-Kombi blenden die Pille aus. Die Rückfrage verschwindet nach 20 s von selbst.
+- [x] (12d60ca) **9.3 Pille:** festes Fenster, Breite federt, Text schiebt sich ein, Punkt pulsiert nur. Während System 2 plant oder repariert, wechseln die Begriffe alle 2–3 s („Überlege…", „Wäge ab…", …).
+- [x] (9afb2d5) **9.4 Cursor:** 66 statt 88 pt, leichter Schatten; liegt direkt über dem Zielfenster (auch wenn die App im Hintergrund ist) statt über allem.
+- [x] (9afb2d5) **9.5 Gedächtnis** (`AgentMemory`, `memory.json`): eine Reparatur kann eine Lehre mitliefern (`lesson`), gespeichert wenn der Task gelingt; „merk dir …" landet über `Plan.remember`. Passende Notizen gehen in jeden Plan- und Reparatur-Prompt. Einstellungen → Gedächtnis: an/aus, ansehen, löschen.
+- [x] **9.6 Diktat bereinigen:** vor dem Absenden korrigiert ein schnelles Modell (Standard: das Planer-Modell mit kurzem Timeout) falsch erkannte Namen und Domains („oif.at" → „orf.at"), mit laufenden Apps und Gedächtnis-Notizen als Hinweis. Antworten oder Umformulierungen werden verworfen. Echttest DeepSeek V4.1 Flash: 5/5 korrekt, 0,4–1,0 s.
+- [x] **9.7 Eingabefeld:** Live-Text blendet neue und geänderte Wörter weich ein, pulsiert während der Bereinigung; ab der zweiten Zeile wächst das Feld weich nach unten (Icon und erste Zeile bleiben), bis 5 Zeilen, dann scrollt es.
+- [x] **9.8 Mehr Jev:** jeder Erfolgscheck (Nachbedingung) bekommt standardmäßig ein Bildschirmfoto, nicht nur bei dünnem AX-Baum (Einstellung „Erfolg jedes Schritts auch am Bildschirmfoto prüfen").
+- [ ] **9.9 `[mensch]` in der App prüfen:** Stop/Kill, Cursor über Hintergrund-App, Gedächtnis mit „Canvas WU", Diktat „orf.at", mehrzeilige Eingabe, Klicks neben Pille und Panel gehen durch.
+- [ ] **9.10 Vorschlag: Ziel-Check mit Jev** nach dem letzten Schritt („Ist das Ziel erreicht?" mit Bildschirmfoto); bei Nein Reparatur statt „Fertig". Würde falsche Erfolge abfangen und dem Gedächtnis mehr Lehren geben. Wartet auf Entscheidung.
+
 ## Arbeitsweise
 
 - Pro Schritt ein Commit, pro Phase ein PR. Übergabe-Notiz nach `CLAUDE.md` (`.handoff/<task>.md`), sobald zwischen VPS und Mac gewechselt wird.

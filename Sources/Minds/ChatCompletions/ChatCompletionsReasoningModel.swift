@@ -108,9 +108,10 @@ public struct ChatCompletionsReasoningModel: ReasoningModel {
 
   private func complete<T: Sendable>(
     schemaName: String, schema: JSONValue, prompt: String, screenshot: ImageAsset?,
+    system baseSystem: String = ClaudePlanSchema.jsonSystem,
     accept: (JSONValue) throws -> T
   ) async throws -> T {
-    var system = ClaudePlanSchema.jsonSystem
+    var system = baseSystem
     if schemaInPrompt { system += "\n\nJSON schema of the answer:\n" + Self.compactJSON(schema) }
     var messages: [JSONValue] = [
       ["role": "system", "content": .string(system)],
@@ -256,5 +257,14 @@ public struct ChatCompletionsReasoningModel: ReasoningModel {
     if let firstNewline = text.firstIndex(of: "\n") { text = String(text[text.index(after: firstNewline)...]) }
     if text.hasSuffix("```") { text = String(text.dropLast(3)) }
     return Data(text.utf8)
+  }
+}
+
+extension ChatCompletionsReasoningModel: TranscriptCleaning {
+  public func clean(_ transcript: String, hints: TranscriptHints) async throws -> String {
+    try await complete(
+      schemaName: "transcript", schema: ClaudePlanSchema.cleanupSchema,
+      prompt: ClaudePlanSchema.cleanupPrompt(transcript, hints: hints), screenshot: nil,
+      system: ClaudePlanSchema.cleanupJSONSystem, accept: ClaudePlanSchema.cleanedText)
   }
 }

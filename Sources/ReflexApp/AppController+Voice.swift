@@ -1,3 +1,4 @@
+import AppKit
 import Foundation
 import InputUI
 import ReflexCore
@@ -18,6 +19,12 @@ final class VoiceInput {
   private var feeder: Task<Void, Never>?
   private var audio: AsyncStream<[Float]>.Continuation?
   private var preparing: Task<Void, Never>?
+  /// Fixes misheard words before sending (`ReflexSettings.cleanupModel`); nil when off. Built per
+  /// use, so new settings and keys apply at once.
+  var cleaner: @MainActor () -> (any TranscriptCleaning)? = { nil }
+  /// Names and notes the cleaner may use; set by the owner.
+  var hints: @MainActor (String) async -> TranscriptHints = { _ in TranscriptHints() }
+  private var refining: Task<Void, Never>?
 
   init(panel: CommandPanelModel, settings: ReflexSettings) {
     self.panel = panel
@@ -67,6 +74,9 @@ final class VoiceInput {
 
   func begin() {
     guard transcriber == nil else { return }
+    refining?.cancel()
+    refining = nil
+    panel.isRefining = false
     guard let speech, let vad else {
       log.notice("push-to-talk before the speech model is ready")
       panel.status = "Sprachmodell lädt noch…"
@@ -140,9 +150,34 @@ final class VoiceInput {
     consumer = nil
     feeder = nil
     panel.isListening = false
+    if !panel.provisional.isEmpty { panel.appendCommitted(panel.provisional) }
     panel.provisional = ""
-    if !settings.editBeforeSend {
-      panel.submit()
+    let transcript = panel.text.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard let cleaner = cleaner(), !transcript.isEmpty else {
+      if !settings.editBeforeSend { panel.submit() }
+      return
+    }
+    // A fast model fixes misheard names ("oif.at" → "orf.at") before the command goes out. The
+    // panel keeps drawing the transcript so the correction animates in place.
+    panel.isRefining = true
+    let editBeforeSend = settings.editBeforeSend
+    refining = Task { [weak self] in
+      guard let self else { return }
+      let started = ContinuousClock.now
+      let hints = await self.hints(transcript)
+      let cleaned = await TranscriptCleanup.run(cleaner, transcript: transcript, hints: hints)
+      let ms = Int((ContinuousClock.now - started) / .milliseconds(1))
+      self.log.notice(
+        "cleanup: \(ms, privacy: .public) ms, \(cleaned == transcript ? "unchanged" : "changed", privacy: .public)")
+      self.refining = nil
+      // The user typed or dictated again meanwhile: keep their text.
+      guard self.panel.isRefining, self.panel.text.trimmingCharacters(in: .whitespacesAndNewlines) == transcript else {
+        self.panel.isRefining = false
+        return
+      }
+      self.panel.text = cleaned
+      self.panel.isRefining = false
+      if !editBeforeSend { self.panel.submit() }
     }
   }
 
@@ -162,6 +197,26 @@ extension AppController {
   func setUpVoice() {
     let voice = VoiceInput(panel: panelModel, settings: settings)
     self.voice = voice
+    voice.cleaner = { [weak self] in
+      guard let self else { return nil }
+      return ModelFactory.cleaner(self.settings, secrets: self.secrets)
+    }
+    voice.hints = { [weak self] transcript in
+      let workspace = NSWorkspace.shared
+      let own = ProcessInfo.processInfo.processIdentifier
+      let front = workspace.frontmostApplication.flatMap { $0.processIdentifier == own ? nil : $0.localizedName }
+      let running = workspace.runningApplications
+        .filter { $0.activationPolicy == .regular && $0.processIdentifier != own }
+        .compactMap(\.localizedName)
+      let notes = await self?.memoryNotes(for: transcript, app: front) ?? []
+      return TranscriptHints(
+        frontmostApp: front, runningApps: running, notes: notes, language: self?.settings.language ?? "de")
+    }
     voice.prepare()
+  }
+
+  private func memoryNotes(for transcript: String, app: String?) async -> [String] {
+    guard settings.memory else { return [] }
+    return await memory.relevant(to: transcript, app: app, limit: 15)
   }
 }

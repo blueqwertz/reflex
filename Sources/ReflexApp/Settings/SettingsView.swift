@@ -156,6 +156,7 @@ struct SettingsView: View {
         Text("Wörtlich").tag(TranscriptionMode.verbatim)
       }
       Toggle("Text vor dem Senden bearbeiten", isOn: $model.settings.editBeforeSend)
+      Toggle("Diktat vor dem Senden bereinigen (schnelles Modell, z. B. „oif.at“ → „orf.at“)", isOn: $model.settings.cleanTranscripts)
       Toggle("Zeigen, welches System gerade arbeitet", isOn: $model.settings.showMindBadge)
     }
     .formStyle(.grouped)
@@ -253,6 +254,7 @@ struct SettingsView: View {
     Form {
       Toggle("Bildschirmfotos an die Modelle senden", isOn: $model.settings.sendScreenshots)
       Toggle("Bildschirmfoto auch beim ersten Plan (langsamer)", isOn: $model.settings.planScreenshot)
+      Toggle("Erfolg jedes Schritts auch am Bildschirmfoto prüfen (Jev)", isOn: $model.settings.postCheckScreenshot)
       Toggle("Gelungene Pläne wiederverwenden (gleicher Befehl, gleiche App)", isOn: $model.settings.planCache)
       Toggle("Bildschirmfotos im Protokoll speichern (für Replay)", isOn: $model.settings.logImages)
       Section("Gesperrte Apps (nie etwas senden)") {

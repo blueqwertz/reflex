@@ -95,13 +95,13 @@ public struct ClaudeReasoningModel: ReasoningModel {
   // MARK: The tool loop
 
   private func callTool<T: Sendable>(
-    _ tool: JSONValue, name: String, content: [JSONValue],
+    _ tool: JSONValue, name: String, content: [JSONValue], system: String = ClaudePlanSchema.system,
     accept: (JSONValue) throws -> T
   ) async throws -> T {
     var messages: [JSONValue] = [["role": "user", "content": .array(content)]]
     var lastProblem = ""
     for turn in 0...validationRetries {
-      let response = try await send(makeHTTPRequest(messages: messages, tool: tool))
+      let response = try await send(makeHTTPRequest(messages: messages, tool: tool, system: system))
       let reply = try Self.decodeReply(response.body)
       if let u = reply.usage {
         log.notice(
@@ -160,11 +160,13 @@ public struct ClaudeReasoningModel: ReasoningModel {
 
   // MARK: Encoding (internal for tests)
 
-  func makeHTTPRequest(messages: [JSONValue], tool: JSONValue) throws -> HTTPRequest {
+  func makeHTTPRequest(
+    messages: [JSONValue], tool: JSONValue, system: String = ClaudePlanSchema.system
+  ) throws -> HTTPRequest {
     var body: [String: JSONValue] = [
       "model": .string(descriptor.modelId),
       "max_tokens": .number(Double(maxTokens)),
-      "system": Self.systemBlocks(cache: cacheSystem),
+      "system": Self.systemBlocks(cache: cacheSystem, text: system),
       "messages": .array(messages),
       "tools": [tool],
       "tool_choice": ["type": "auto", "disable_parallel_tool_use": true],
@@ -183,8 +185,8 @@ public struct ClaudeReasoningModel: ReasoningModel {
   }
 
   /// Tools render before system, so one breakpoint on the system block caches both.
-  static func systemBlocks(cache: Bool) -> JSONValue {
-    var block: [String: JSONValue] = ["type": "text", "text": .string(ClaudePlanSchema.system)]
+  static func systemBlocks(cache: Bool, text: String = ClaudePlanSchema.system) -> JSONValue {
+    var block: [String: JSONValue] = ["type": "text", "text": .string(text)]
     if cache { block["cache_control"] = ["type": "ephemeral"] }
     return [.object(block)]
   }
@@ -282,5 +284,14 @@ public struct ClaudeReasoningModel: ReasoningModel {
     if items.isEmpty { return nil }
     if items == ["default"] { return "default" }
     return .array(items.map { ["model": .string($0)] })
+  }
+}
+
+extension ClaudeReasoningModel: TranscriptCleaning {
+  public func clean(_ transcript: String, hints: TranscriptHints) async throws -> String {
+    try await callTool(
+      ClaudePlanSchema.cleanupToolDefinition, name: ClaudePlanSchema.cleanupTool,
+      content: Self.userContent(ClaudePlanSchema.cleanupPrompt(transcript, hints: hints), screenshot: nil),
+      system: ClaudePlanSchema.cleanupSystem, accept: ClaudePlanSchema.cleanedText)
   }
 }

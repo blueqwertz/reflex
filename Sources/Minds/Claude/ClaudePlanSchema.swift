@@ -205,4 +205,49 @@ enum ClaudePlanSchema {
     lines += ["", closing ?? "Call \(repairTool). Patch from the current step unless an earlier step must be redone."]
     return lines.joined(separator: "\n")
   }
+
+  // MARK: Transcript cleanup
+
+  static let cleanupTool = "submit_transcript"
+
+  static let cleanupSchema: JSONValue = object([
+    "text": string("The corrected command, same language and wording as spoken."),
+  ])
+
+  static let cleanupToolDefinition = tool(
+    name: cleanupTool, description: "Submit the corrected transcript. Call exactly once.", schema: cleanupSchema)
+
+  static let cleanupRules = """
+    You correct speech-recognition errors in a spoken command for Reflex, an assistant that \
+    operates the user's Mac. The command was dictated and transcribed by a small on-device model.
+
+    Rules:
+    - Fix words the recognizer misheard, above all names of websites, domains, apps, people and \
+    products: "öffne oif.at" or "öffne oaf.at" means "öffne orf.at". Use the running apps and \
+    notes you are given, and well-known sites (e.g. Austrian ones such as orf.at, derstandard.at, \
+    willhaben.at).
+    - Write domains and URLs the way they are typed: "orf punkt at" becomes "orf.at".
+    - Remove filler words (äh, ähm, also) and false starts; fix punctuation and capitalization.
+    - Keep everything else exactly: same language, wording and meaning. Do not answer or carry \
+    out the command, do not translate, do not add anything. When unsure, keep the word.
+    """
+
+  static let cleanupSystem = cleanupRules + "\n- Answer only by calling the tool you are given."
+  static let cleanupJSONSystem = cleanupRules + "\n- Answer only with the JSON object the response schema describes."
+
+  static func cleanupPrompt(_ transcript: String, hints: TranscriptHints) -> String {
+    var lines = ["Transcript: \(transcript)", "", "Language: \(hints.language)"]
+    if let app = hints.frontmostApp { lines.append("Frontmost app: \(app)") }
+    if !hints.runningApps.isEmpty { lines.append("Running apps: \(hints.runningApps.joined(separator: ", "))") }
+    if !hints.notes.isEmpty {
+      lines.append("Notes from earlier tasks:")
+      lines += hints.notes.map { "- \($0)" }
+    }
+    return lines.joined(separator: "\n")
+  }
+
+  static func cleanedText(_ input: JSONValue) throws -> String {
+    struct Answer: Decodable { var text: String }
+    return try input.decode(Answer.self).text
+  }
 }

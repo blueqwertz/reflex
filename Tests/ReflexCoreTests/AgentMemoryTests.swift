@@ -67,3 +67,33 @@ import Testing
     #expect(reloaded.first?.app == "Safari")
   }
 }
+
+/// Dictation cleanup: a correction is taken, an answer or a rewrite is not.
+@Suite struct TranscriptCleanupTests {
+  struct Fixed: TranscriptCleaning {
+    let reply: String
+    func clean(_ transcript: String, hints: TranscriptHints) async throws -> String { reply }
+  }
+  struct Failing: TranscriptCleaning {
+    func clean(_ transcript: String, hints: TranscriptHints) async throws -> String { throw CancellationError() }
+  }
+
+  @Test func correctionIsTaken() async {
+    let out = await TranscriptCleanup.run(Fixed(reply: "Öffne orf.at"), transcript: "Öffne oif.at", hints: TranscriptHints())
+    #expect(out == "Öffne orf.at")
+  }
+
+  @Test func answerOrRewriteIsRejected() async {
+    let original = "Öffne orf.at"
+    let answer = "Klar, ich öffne jetzt die Website des ORF im Browser für dich, einen Moment bitte."
+    #expect(await TranscriptCleanup.run(Fixed(reply: answer), transcript: original, hints: TranscriptHints()) == original)
+    #expect(await TranscriptCleanup.run(Fixed(reply: ""), transcript: original, hints: TranscriptHints()) == original)
+    #expect(await TranscriptCleanup.run(Failing(), transcript: original, hints: TranscriptHints()) == original)
+  }
+
+  @Test func fillerRemovalPasses() {
+    let original = "Äh, öffne bitte ähm die Notizen App und leg eine neue Notiz an"
+    let cleaned = "Öffne bitte die Notizen-App und leg eine neue Notiz an."
+    #expect(TranscriptCleanup.accept(original: original, cleaned: cleaned) == cleaned)
+  }
+}
