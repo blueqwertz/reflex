@@ -236,15 +236,11 @@ enum SoftwareCursorGlyphRenderer {
         context.restoreGState()
     }
 
+    // REFLEX PATCH: upstream traced this outline from pixel rows of a reference bitmap, which
+    // looked notched (straight lines) or blobby (smoothed). Draw a clean arrowhead in the same
+    // source frame instead: tip at the bottom (heading -96.5°, see proceduralContourNeutralHeading),
+    // back corners top-left and right, a shallow notch between them, slightly rounded corners.
     private static func pointerPath(in rect: CGRect) -> NSBezierPath {
-        let contourRows: [(y: CGFloat, minX: CGFloat, maxX: CGFloat)] = [
-            (39, 17, 21), (38, 16, 22), (37, 15, 22), (36, 15, 23), (35, 15, 24),
-            (34, 15, 24), (33, 14, 25), (32, 14, 25), (31, 14, 26), (30, 14, 27),
-            (29, 13, 29), (28, 13, 31), (27, 13, 34), (26, 13, 36), (25, 13, 37),
-            (24, 12, 37), (23, 12, 37), (22, 12, 37), (21, 12, 37), (20, 12, 36),
-            (19, 11, 36), (18, 11, 34), (17, 11, 32), (16, 11, 30), (15, 10, 27),
-            (14, 10, 25), (13, 10, 23), (12, 11, 21), (11, 11, 19), (10, 13, 16),
-        ]
         let sourceMinX: CGFloat = 10
         let sourceMaxX: CGFloat = 38
         let sourceMinY: CGFloat = 10
@@ -257,34 +253,32 @@ enum SoftwareCursorGlyphRenderer {
             )
         }
 
-        let leftBoundary = contourRows.map { mappedPoint(x: $0.minX, y: $0.y) }
-        let rightBoundary = contourRows.reversed().map { mappedPoint(x: $0.maxX, y: $0.y) }
+        let tip = mappedPoint(x: 13.5, y: 10.5)
+        let right = mappedPoint(x: 37.5, y: 23.5)
+        let back = mappedPoint(x: 23.6, y: 26.6)
+        let left = mappedPoint(x: 16.5, y: 38.5)
+        // Corner radius per vertex, in points: sharp-ish tip, softer back corners, soft notch.
+        let corners: [(CGPoint, CGFloat)] = [(tip, 1.1), (right, 1.6), (back, 1.8), (left, 1.6)]
 
-        // REFLEX PATCH: the contour is traced from pixel rows, so joining it with straight lines
-        // draws a staircase (visible notches at Retina scale). Smooth the closed outline with
-        // three rounds of Chaikin corner cutting before building the path.
-        var outline = leftBoundary + rightBoundary
-        for _ in 0..<3 { outline = chaikin(outline) }
+        func toward(_ from: CGPoint, _ to: CGPoint, _ distance: CGFloat) -> CGPoint {
+            let dx = to.x - from.x, dy = to.y - from.y
+            let length = max(hypot(dx, dy), 0.001)
+            let t = min(distance / length, 0.45)
+            return CGPoint(x: from.x + dx * t, y: from.y + dy * t)
+        }
+
         let path = NSBezierPath()
-        path.move(to: outline[0])
-        outline.dropFirst().forEach { path.line(to: $0) }
+        for (i, (vertex, radius)) in corners.enumerated() {
+            let previous = corners[(i + corners.count - 1) % corners.count].0
+            let next = corners[(i + 1) % corners.count].0
+            let entry = toward(vertex, previous, radius)
+            let exit = toward(vertex, next, radius)
+            if i == 0 { path.move(to: entry) } else { path.line(to: entry) }
+            path.curve(to: exit, controlPoint1: vertex, controlPoint2: vertex)
+        }
         path.close()
         path.lineJoinStyle = .round
         return path
-    }
-
-    // REFLEX PATCH: one round of Chaikin smoothing on a closed polygon.
-    private static func chaikin(_ points: [CGPoint]) -> [CGPoint] {
-        guard points.count > 2 else { return points }
-        var result: [CGPoint] = []
-        result.reserveCapacity(points.count * 2)
-        for i in points.indices {
-            let a = points[i]
-            let b = points[(i + 1) % points.count]
-            result.append(CGPoint(x: 0.75 * a.x + 0.25 * b.x, y: 0.75 * a.y + 0.25 * b.y))
-            result.append(CGPoint(x: 0.25 * a.x + 0.75 * b.x, y: 0.25 * a.y + 0.75 * b.y))
-        }
-        return result
     }
 }
 

@@ -42,8 +42,9 @@ Every change carries `// REFLEX PATCH: <reason>` in the source.
    (`.floating`) and is ordered with `orderFrontRegardless()`. Upstream used `.normal` and
    `orderFront(nil)`, which leaves the cursor behind the frontmost app when the host is an agent
    app that never becomes active (found in Mac test 2.9).
-7. `SoftwareCursorGlyphRenderer.swift`, `pointerPath`: Chaikin smoothing of the pixel-row contour
-   (the reference PNG is not shipped, so this fallback glyph is what users see), and
+7. `SoftwareCursorGlyphRenderer.swift`, `pointerPath`: the pixel-row contour is replaced by a clean
+   arrowhead with a shallow notch and rounded corners in the same source frame (the reference PNG
+   is not shipped, so this fallback glyph is what users see), and
    `SoftwareCursorView` sets `contentsScale` from the window's backing scale (Mac test 2.9).
 
 The now unused upstream helpers `visualCursorEnabled(environment:)`,
