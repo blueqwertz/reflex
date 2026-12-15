@@ -5,7 +5,7 @@
 //   reflex-driverctl [--driver <path>] hello
 //   reflex-driverctl [--driver <path>] probe     --app <name|bundleId|pid>
 //   reflex-driverctl [--driver <path>] snapshot  --app <…> [--all] [--max 600] [--json]
-//   reflex-driverctl [--driver <path>] perform   --app <…> --press <index>
+//   reflex-driverctl [--driver <path>] perform   --app <…> [--max 2000] --press <index>
 //                                                 --type <text> [--element <index>]
 //                                                 --set-value <index> <text>
 //                                                 --menu "Ablage>Neu"
@@ -166,6 +166,13 @@ func json<T: Encodable>(_ value: T) -> String {
 
 // MARK: Main
 
+/// Some apps report AXFocused on many elements (Notes: every sidebar cell). Prefer a focused
+/// text role; fall back to nil (window-routed text) instead of typing into a cell.
+func focusedTextElement(in snap: DriverSnapshotResult) -> DriverElement? {
+  let textRoles: Set<String> = ["AXTextArea", "AXTextField", "AXComboBox", "AXSearchField", "AXWebArea"]
+  return snap.elements.last(where: { $0.focused == true && textRoles.contains($0.role) })
+}
+
 @MainActor
 func resolveTarget() -> DriverTarget {
   guard let query = take("--app") else { fail("--app <name|bundleId|pid> is required") }
@@ -206,7 +213,11 @@ func run() throws {
     print(String(format: "snapshot took %.0f ms", Date().timeIntervalSince(start) * 1000))
   case "perform":
     let target = resolveTarget()
-    guard case .snapshot(let snap) = try driver.send(.snapshot(DriverSnapshotRequest(target: target)))
+    // Toolbars come last in the AX walk (Notes: index ~830), so the driver default of 600 cuts
+    // them off. Act on a larger snapshot unless --max says otherwise.
+    let max = take("--max").flatMap(Int.init) ?? 2000
+    guard case .snapshot(let snap) = try driver.send(
+      .snapshot(DriverSnapshotRequest(target: target, maxElements: max)))
     else { throw CtlError(description: "unexpected result") }
     func token(_ index: String) -> String {
       guard let i = Int(index), snap.elements.contains(where: { $0.index == i }) else {
@@ -225,7 +236,7 @@ func run() throws {
     } else if let text = take("--type") {
       if let index = take("--element") {
         primitive = .axInsertText(element: token(index), text: text, replaceRange: nil)
-      } else if let focused = snap.elements.first(where: { $0.focused == true }) {
+      } else if let focused = focusedTextElement(in: snap) {
         print("typing into focused element \(focused.index) (\(focused.role))")
         primitive = .axInsertText(element: token(String(focused.index)), text: text, replaceRange: nil)
       } else {
