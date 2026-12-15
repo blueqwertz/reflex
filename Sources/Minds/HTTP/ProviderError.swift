@@ -93,6 +93,7 @@ func withRetries<T: Sendable>(
       var delay = baseDelay * pow(2, Double(attempt))
       if case .rateLimited(let after?) = error { delay = max(delay, after) }
       attempt += 1
+      try Task.checkCancellation()
       try await sleep(min(delay, 10))
     }
   }

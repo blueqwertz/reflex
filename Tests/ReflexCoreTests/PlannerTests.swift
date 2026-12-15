@@ -27,6 +27,21 @@ import Testing
     #expect(await reasoning.planContexts.count == 1)
   }
 
+  /// Stop during the planner call: URLSession reports it as URLError(.cancelled). The task stops;
+  /// System 2 must not plan instead.
+  @Test func stopDuringPlanningDoesNotFallBack() async throws {
+    let planner = CancelledPlanner()
+    let reasoning = FakeReasoning(plan: Self.plan)
+    let h = Harness(reasoning: reasoning, planner: planner)
+    let orchestrator = h.orchestrator
+    let task = Task { await orchestrator.run(request: "Leg eine Notiz an") }
+    try await Task.sleep(for: .milliseconds(50))
+    task.cancel()
+    let result = await task.value
+    #expect(result.outcome == .stopped)
+    #expect(await reasoning.planContexts.isEmpty)
+  }
+
   @Test func plannerAloneFailsWithItsError() async throws {
     let h = Harness(planner: FakeReasoning(plan: nil, modelId: "fast"))
     let result = await h.orchestrator.run(request: "Leg eine Notiz an")
@@ -129,4 +144,14 @@ import Testing
     let off = try JSONDecoder().decode(ReflexSettings.self, from: Data(#"{"planner":null}"#.utf8))
     #expect(off.planner == nil)
   }
+}
+
+/// Waits until cancelled, then fails the way URLSession does.
+struct CancelledPlanner: ReasoningModel {
+  let descriptor = ModelDescriptor(role: .reasoning, provider: "fake", modelId: "fast")
+  func plan(request: String, context: ReasoningContext) async throws -> Plan {
+    while !Task.isCancelled { try? await Task.sleep(for: .milliseconds(5)) }
+    throw URLError(.cancelled)
+  }
+  func repair(_ request: RepairRequest) async throws -> PlanPatch { throw URLError(.cancelled) }
 }

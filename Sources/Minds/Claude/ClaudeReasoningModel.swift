@@ -147,6 +147,9 @@ public struct ClaudeReasoningModel: ReasoningModel {
       } catch let error as ProviderError {
         throw error
       } catch {
+        // Stop pressed: URLSession throws URLError(.cancelled); that is no transport failure
+        // to retry or fall back from.
+        if Task.isCancelled || (error as? URLError)?.code == .cancelled { throw CancellationError() }
         throw ProviderError.transport(error.localizedDescription)
       }
       // Anthropic answers 529 when overloaded; `from` maps every 5xx to `.overloaded`.

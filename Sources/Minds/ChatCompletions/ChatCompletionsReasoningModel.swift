@@ -152,6 +152,9 @@ public struct ChatCompletionsReasoningModel: ReasoningModel {
       } catch let error as ProviderError {
         throw error
       } catch {
+        // Stop pressed: URLSession throws URLError(.cancelled); that is no transport failure
+        // to retry or fall back from.
+        if Task.isCancelled || (error as? URLError)?.code == .cancelled { throw CancellationError() }
         throw ProviderError.transport(error.localizedDescription)
       }
       if let error = ProviderError.from(response) { throw error }

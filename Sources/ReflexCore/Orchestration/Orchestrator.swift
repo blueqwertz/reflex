@@ -137,6 +137,7 @@ public actor Orchestrator {
     } catch is CancellationError {
       return await finish(.stopped, started: started, plan: nil)
     } catch {
+      if Task.isCancelled { return await finish(.stopped, started: started, plan: nil) }
       return await finish(.failed("planning: \(error)"), started: started, plan: nil)
     }
   }
@@ -183,10 +184,13 @@ public actor Orchestrator {
         }
         try plan.validate()
         guard plan.steps.contains(where: { $0.risk == .irreversible }), deps.reasoning != nil else { return plan }
+        try Task.checkCancellation()
         logger.notice("fast plan has an irreversible step; System 2 plans it")
       } catch is CancellationError {
         throw CancellationError()
       } catch {
+        // A cancelled call can surface as another error; stopping must not fall back to System 2.
+        try Task.checkCancellation()
         guard deps.reasoning != nil else { throw error }
         logger.notice("planner failed, System 2 plans: \(String(describing: error))")
         await logEntry(.reasoning, reason: "planner-fallback", detail: String(describing: error))
@@ -246,6 +250,8 @@ public actor Orchestrator {
         case .failed(let why):
           return await finish(.failed(why), started: started, plan: plan)
         case .escalate(let reason):
+          // Stop during a step often shows up as a failed decision; do not repair then.
+          try Task.checkCancellation()
           stats.escalations.append(reason.rawValue)
           await logEntry(.escalation, stepId: step.id, reason: reason.rawValue, detail: lastDecisionSummary.joined(separator: " | "))
           logger.notice("escalation \(reason.rawValue) at step \(step.id)")
@@ -285,6 +291,7 @@ public actor Orchestrator {
     } catch is CancellationError {
       return await finish(.stopped, started: started, plan: plan)
     } catch {
+      if Task.isCancelled { return await finish(.stopped, started: started, plan: plan) }
       return await finish(.failed(String(describing: error)), started: started, plan: plan)
     }
   }

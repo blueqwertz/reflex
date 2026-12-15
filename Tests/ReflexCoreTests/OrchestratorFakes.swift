@@ -195,7 +195,7 @@ struct Harness {
     decision: ScriptedDecision = ScriptedDecision(), reasoning: FakeReasoning? = nil,
     difficultReasoning: FakeReasoning? = nil,
     presenter: RecordingPresenter = RecordingPresenter(), settings: ReflexSettings = ReflexSettings(),
-    log: DecisionLog? = nil, planner: FakeReasoning? = nil, planCache: PlanCache? = nil
+    log: DecisionLog? = nil, planner: (any ReasoningModel)? = nil, planCache: PlanCache? = nil
   ) {
     self.perceiver = perceiver
     self.actuator = actuator
