@@ -64,7 +64,8 @@ enum PerformEvents {
     try requireKeyScope(ctx)
     let chord = try KeyMapping.parse(specification)
     let report = try WindowKeyScope.run(targetPid: ctx.pid, targetWindowId: ctx.windowId) {
-      _ = KeyboardRecipes.pressChord(factory: ctx.factory, chord: chord, pid: ctx.pid)
+      _ = KeyboardRecipes.pressChord(
+        factory: ctx.factory, chord: chord, pid: ctx.pid, dualPost: keyboardDualPost(ctx))
     }
     return DriverReceipt(route: .keys, dispatched: true, keyScope: report)
   }
@@ -75,9 +76,21 @@ enum PerformEvents {
     try requireNoSecureInput()
     try requireKeyScope(ctx)
     let report = try WindowKeyScope.run(targetPid: ctx.pid, targetWindowId: ctx.windowId) {
-      _ = KeyboardRecipes.typeText(factory: ctx.factory, text: text, pid: ctx.pid)
+      _ = KeyboardRecipes.typeText(
+        factory: ctx.factory, text: text, pid: ctx.pid, dualPost: keyboardDualPost(ctx))
     }
     return DriverReceipt(route: .text, dispatched: true, keyScope: report)
+  }
+
+  // REFLEX PATCH: Chromium-family apps (Chrome, Electron, CEF) take the SkyLight post and the
+  // public postToPid post as two separate events, so a dual-posted cmd+t opened two tabs in
+  // Obsidian (Mac test 2.9). Same reason clicks never dual-post. AppKit keeps the dual post.
+  private static func keyboardDualPost(_ ctx: PerformContext) -> Bool {
+    guard PrivateSymbols.shared.postToPid != nil, let resolved = try? resolve(ctx) else { return true }
+    switch ToolkitProbe.classify(pid: ctx.pid, window: resolved.window).toolkit {
+    case .chromium, .electron, .cef: return false
+    default: return true
+    }
   }
 
   static func drag(_ ctx: PerformContext, from: DriverPoint, to: DriverPoint) throws

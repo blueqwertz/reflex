@@ -29,7 +29,10 @@ and `apps/macos/Sources/AICore/Computer/Native/DriverFrameCodec.swift`.
 
 Every change is marked in code with `// REFLEX PATCH: <reason>`.
 
-_None yet._
+1. `Engine/PerformEvents.swift`, `Events/KeyboardRecipes.swift`: keys and text are posted only
+   through SkyLight for Chromium-family targets (Chrome, Electron, CEF). The dual post
+   (SkyLight + public `postToPid`) delivered every key twice there: `cmd+t` in Obsidian opened
+   two tabs (Mac test 2.9). AppKit targets keep the dual post.
 
 Known upstream strings left as they are (no functional effect for Reflex):
 - `DriverLog.computer` logs under subsystem `com.junerdd.ai`, stderr lines are prefixed

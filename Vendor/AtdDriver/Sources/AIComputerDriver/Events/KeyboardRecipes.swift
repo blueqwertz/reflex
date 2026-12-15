@@ -12,11 +12,11 @@ enum KeyboardRecipes {
 
   /// Type `text` to `pid`. Returns false when an event could not be built.
   @discardableResult
-  static func typeText(factory: EventFactory, text: String, pid: pid_t) -> Bool {
+  static func typeText(factory: EventFactory, text: String, pid: pid_t, dualPost: Bool = true) -> Bool {
     for chunk in unicodeChunks(text) {
       guard let pair = factory.makeUnicode(chunk) else { return false }
-      factory.post(pair.down, to: pid, dualPost: true)
-      factory.post(pair.up, to: pid, dualPost: true)
+      factory.post(pair.down, to: pid, dualPost: dualPost)
+      factory.post(pair.up, to: pid, dualPost: dualPost)
       Thread.sleep(forTimeInterval: 0.01)
     }
     return true
@@ -24,12 +24,14 @@ enum KeyboardRecipes {
 
   /// Press a parsed chord on `pid`. Returns false when an event could not be built.
   @discardableResult
-  static func pressChord(factory: EventFactory, chord: KeyMapping.Chord, pid: pid_t) -> Bool {
+  static func pressChord(
+    factory: EventFactory, chord: KeyMapping.Chord, pid: pid_t, dualPost: Bool = true
+  ) -> Bool {
     guard let down = factory.makeKey(virtualKey: chord.keyCode, keyDown: true, flags: chord.flags),
       let up = factory.makeKey(virtualKey: chord.keyCode, keyDown: false, flags: chord.flags)
     else { return false }
-    factory.post(down, to: pid, dualPost: true)
-    factory.post(up, to: pid, dualPost: true)
+    factory.post(down, to: pid, dualPost: dualPost)
+    factory.post(up, to: pid, dualPost: dualPost)
     return true
   }
 
