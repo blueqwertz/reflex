@@ -76,7 +76,7 @@ enum ClaudePlanSchema {
   // 14 (action 10, target 2, step 2), so the patch's own fields are plain: an empty string or an
   // empty list means "not set" and `normalized` turns them back into nil.
   static let patch: JSONValue = object([
-    "decision": enumeration(["patch", "ask", "abort"], "patch: replace the rest of the plan. ask: ask the user a question. abort: stop."),
+    "decision": enumeration(["patch", "done", "ask", "abort"], "patch: replace the rest of the plan. done: the screen shows the user's whole goal is already reached (the check was only unsure); nothing left to do. ask: ask the user a question. abort: stop because it cannot be done."),
     "fromStepId": string("patch: id of the first step to replace (usually the current step); empty otherwise."),
     "steps": ["type": "array", "items": step, "description": "patch: the new steps from fromStepId on; empty otherwise."],
     "question": string("ask: the question for the user, in the user's language; empty otherwise."),
@@ -95,6 +95,7 @@ enum ClaudePlanSchema {
     p.question = clean(p.question)
     p.reason = clean(p.reason)
     p.lesson = p.decision == .patch ? clean(p.lesson) : nil
+    if p.decision != .patch { p.steps = nil }
     if p.steps?.isEmpty == true { p.steps = nil }
     return p
   }
@@ -149,6 +150,10 @@ enum ClaudePlanSchema {
     Read past typos in app names.
     - press, type and set_value always need a target. type inserts into the focused or targeted \
     field; do not click a field just to focus it when type can target it.
+    - Write each postcondition as one fact a person can check at a glance, using what is \
+    literally shown: the URL in the address bar, the window title, a field's text. One fact, no \
+    "and"; no judgments such as "the start page" or "correctly". "Die Adressleiste zeigt orf.at", \
+    not "Ein Tab mit orf.at ist offen und die ORF-Startseite ist sichtbar".
     - Mark every step that sends, deletes, pays, publishes or submits as irreversible.
     - Keep plans short. Do not invent facts the user did not give; leave a step out rather than \
     guess its content.

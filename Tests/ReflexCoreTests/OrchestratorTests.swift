@@ -93,6 +93,16 @@ import Testing
     #expect(await h.actuator.commands.map(\.action.kind) == [.press, .menu])
   }
 
+  /// System 2 sees the goal already reached after an unsure check: success, not an error.
+  @Test func repairThatFindsTheGoalReachedSucceeds() async throws {
+    let decision = ScriptedDecision()
+    await decision.set(post: [(0.1, 0.0, "escalate")])
+    let reasoning = FakeReasoning(patches: [PlanPatch(decision: .done, reason: "orf.at ist schon offen")])
+    let h = Harness(decision: decision, reasoning: reasoning)
+    let result = await h.orchestrator.run(plan: Plan(goal: "g", steps: [pressNewNote()]), request: "Öffne orf.at")
+    #expect(result.outcome == .succeeded)
+  }
+
   @Test func secondRepairUsesTheDifficultModel() async throws {
     let decision = ScriptedDecision()
     await decision.set(post: [(0.1, 0.0, "escalate"), (0.1, 0.0, "escalate"), (0.95, 0.0, "done")])

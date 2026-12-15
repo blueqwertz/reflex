@@ -74,10 +74,17 @@ public struct EscalationPolicy: Sendable, Equatable {
   /// `attempt` counts this step's attempts so far (1 = first), `waits` the waits already spent.
   /// `retryable` is false for steps that must not simply be repeated (irreversible, typing).
   public func judgePostAction(
-    postcondition: Double?, anomaly: Double?, next: String?, attempt: Int, waits: Int, retryable: Bool
+    postcondition: Double?, anomaly: Double?, next: String?, attempt: Int, waits: Int, retryable: Bool,
+    nextDoneProbability: Double? = nil
   ) -> PostAction {
     if let anomaly, anomaly > thresholds.anomaly { return .escalate(.anomaly) }
     if let postcondition, postcondition >= thresholds.postcondition { return .done }
+    // System 1 itself is sure the step worked and the postcondition is merely unsure.
+    if next == "done", let p = nextDoneProbability, p >= thresholds.nextDone,
+      (postcondition ?? 1) >= thresholds.postconditionNotNo
+    {
+      return .done
+    }
     if next == "escalate" { return .escalate(.decisionRequested) }
     if next == "wait" || next == "done", waits < thresholds.maxWaits {
       // `done` with a weak postcondition: give the UI a moment before judging again.

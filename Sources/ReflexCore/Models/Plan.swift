@@ -210,6 +210,8 @@ public struct PlanPatch: Codable, Sendable, Equatable {
   public enum Decision: String, Codable, Sendable {
     /// Replace the step `fromStepId` and everything after it with `steps`.
     case patch
+    /// The user's goal is already reached on screen; the task ends as a success.
+    case done
     /// Ask the user `question`; the task stops until they answer with a new request.
     case ask
     /// Stop the task, `reason` says why.
@@ -247,7 +249,7 @@ public struct PlanPatch: Codable, Sendable, Equatable {
       try Plan(goal: plan.goal, steps: steps).validate()
     case .ask:
       guard !(question ?? "").isEmpty else { throw .missingField(kind: "ask", field: "question") }
-    case .abort:
+    case .abort, .done:
       break
     }
   }

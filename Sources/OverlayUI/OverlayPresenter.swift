@@ -10,6 +10,9 @@ public final class OverlayPresenter: AgentPresenter {
   private let panel: StatusPillPanel
   private var pendingConfirm: CheckedContinuation<Bool, Never>?
   private var hideWork: DispatchWorkItem?
+  /// Set by `halt`: a stopped task may still send updates on its way out; they are dropped so
+  /// "Gestoppt" stays and the cursor does not move again.
+  private var halted = false
 
   /// Called by the Stop button. The owner cancels the task; `stopRequested()` ends a pending
   /// confirmation.
@@ -35,11 +38,13 @@ public final class OverlayPresenter: AgentPresenter {
   // MARK: AgentPresenter
 
   public func update(_ status: AgentStatus) async {
+    guard !halted else { return }
     show(status)
   }
 
   public func confirm(_ prompt: String) async -> Bool {
     answerConfirm(false)  // never two at once
+    guard !halted else { return false }
     pillModel.confirmPrompt = prompt
     present()
     return await withCheckedContinuation { continuation in
@@ -48,7 +53,7 @@ public final class OverlayPresenter: AgentPresenter {
   }
 
   public func pointAt(_ point: DriverPoint, click: Bool, windowId: Int?) async {
-    guard cursorEnabled else { return }
+    guard cursorEnabled, !halted else { return }
     let p = CGPoint(x: point.x, y: point.y)
     let window = windowId.flatMap(Self.cursorWindow)
     if click {
@@ -92,6 +97,19 @@ public final class OverlayPresenter: AgentPresenter {
   /// Stop pressed (button or kill switch): a pending confirmation counts as "cancel".
   public func stopRequested() {
     answerConfirm(false)
+  }
+
+  /// Stop takes effect on screen at once: shows the final status, hides the cursor and ignores
+  /// whatever the cancelled task still reports. `resume()` before the next task.
+  public func halt(_ status: AgentStatus) {
+    answerConfirm(false)
+    halted = true
+    VirtualCursor.reset()
+    show(status)
+  }
+
+  public func resume() {
+    halted = false
   }
 
   public func hide() {

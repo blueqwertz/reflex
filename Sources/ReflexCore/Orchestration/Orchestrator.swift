@@ -294,6 +294,10 @@ public actor Orchestrator {
             index = min(cut, plan.steps.count)
             let kept = Set(plan.steps.prefix(cut).map(\.id))
             completed = completed.filter { kept.contains($0) }
+          case .done:
+            // System 2 sees the goal already reached (the check was only unsure): success.
+            logger.notice("repair: goal already reached")
+            return await finish(.succeeded, started: started, plan: plan)
           case .ask:
             return await finish(.needsInput(patch.question ?? ""), started: started, plan: plan)
           case .abort:
@@ -491,11 +495,13 @@ public actor Orchestrator {
       let request = StateComposer.postCheck(step: step, observation: observation, outline: outline)
       let r2 = try await decide(request, step: step, phase: "post")
       let nextChoice: String? = if case .choice(let c, _, _)? = r2[StateComposer.QuestionID.next] { c } else { nil }
+      let doneProbability: Double? =
+        if case .choice(_, _, let p)? = r2[StateComposer.QuestionID.next] { p["done"] } else { nil }
       let isRetryable = retryable && Self.mayRepeat(step)
       let verdict = policy.judgePostAction(
         postcondition: r2[StateComposer.QuestionID.postcondition]?.yesProbability,
         anomaly: r2[StateComposer.QuestionID.anomaly]?.yesProbability, next: nextChoice,
-        attempt: attempt, waits: waits, retryable: isRetryable)
+        attempt: attempt, waits: waits, retryable: isRetryable, nextDoneProbability: doneProbability)
       if verdict == .wait {
         waits += 1
         try await sleep(.milliseconds(400 * waits))

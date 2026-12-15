@@ -62,14 +62,21 @@ extension AppController {
       presenter.show(AgentStatus(phase: .failed, activity: "Einrichtung unvollständig", target: "\(error)"))
       return
     }
+    presenter.resume()
     presenter.show(AgentStatus(phase: .planning, activity: StatusText(language: settings.language).planning, target: label, mind: .system2))
+    let generation = taskGeneration
     currentTask = Task { [weak self] in
       let result = await body(orchestrator)
-      self?.taskFinished(result)
+      self?.taskFinished(result, generation: generation)
     }
   }
 
-  private func taskFinished(_ result: TaskResult) {
+  private func taskFinished(_ result: TaskResult, generation: Int) {
+    // A stopped task finishes later; Stop already cleaned up and a new task may be running.
+    guard generation == taskGeneration else {
+      log.notice("stopped task ended: \(result.outcome.label)")
+      return
+    }
     currentTask = nil
     let s = result.stats
     log.notice(

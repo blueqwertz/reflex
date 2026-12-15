@@ -1,3 +1,4 @@
+import Foundation
 import Testing
 
 @testable import ReflexCore
@@ -41,6 +42,19 @@ import Testing
     #expect(policy.judgePostAction(postcondition: 0.5, anomaly: 0, next: "wait", attempt: 1, waits: 3, retryable: true) == .retry)
     #expect(policy.judgePostAction(postcondition: 0.1, anomaly: 0, next: "retry", attempt: 2, waits: 0, retryable: true) == .escalate(.postconditionFailed))
     #expect(policy.judgePostAction(postcondition: 0.1, anomaly: 0, next: "retry", attempt: 1, waits: 0, retryable: false) == .escalate(.postconditionFailed))
+  }
+
+  /// The orf.at case: page open, `next` done 0.93, compound postcondition only 0.55.
+  @Test func confidentDoneWithUnsurePostconditionIsDone() throws {
+    #expect(policy.judgePostAction(postcondition: 0.55, anomaly: 0.05, next: "done", attempt: 1, waits: 0, retryable: false, nextDoneProbability: 0.93) == .done)
+    // A clear no stays a failure, a weak done still waits.
+    #expect(policy.judgePostAction(postcondition: 0.2, anomaly: 0.05, next: "done", attempt: 1, waits: 0, retryable: false, nextDoneProbability: 0.93) == .wait)
+    #expect(policy.judgePostAction(postcondition: 0.55, anomaly: 0.05, next: "done", attempt: 1, waits: 0, retryable: false, nextDoneProbability: 0.7) == .wait)
+    // Stored thresholds without the new fields decode with their start values.
+    let old = #"{"groundingConfidence":0.9,"groundingMargin":0.3,"precondition":0.5,"risk":0.5,"postcondition":0.8,"maxAttempts":2,"anomaly":0.6,"boxConfidence":0.6,"maxWaits":3}"#
+    let t = try JSONDecoder().decode(EscalationThresholds.self, from: Data(old.utf8))
+    #expect(t.groundingConfidence == 0.9)
+    #expect(t.nextDone == 0.85)
   }
 
   @Test func thresholdsPerModelFallBackToDefault() {

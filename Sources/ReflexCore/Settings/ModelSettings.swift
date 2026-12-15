@@ -41,12 +41,20 @@ public struct EscalationThresholds: Codable, Sendable, Equatable {
   public var boxConfidence: Double
   /// How often a step may answer `wait` before it counts as a failed attempt.
   public var maxWaits: Int
+  /// System 1's own `next` = done at or above this probability also counts as done, as long as
+  /// the postcondition is not a clear no (`postconditionNotNo`). A vague or compound
+  /// postcondition ("tab with orf.at and the ORF start page visible") scored 0.55 while the page
+  /// was plainly open and `next` said done with 0.93.
+  public var nextDone: Double
+  public var postconditionNotNo: Double
 
   public init(
     groundingConfidence: Double = 0.85, groundingMargin: Double = 0.30, precondition: Double = 0.5,
     risk: Double = 0.5, postcondition: Double = 0.8, maxAttempts: Int = 2, anomaly: Double = 0.6,
-    boxConfidence: Double = 0.6, maxWaits: Int = 3
+    boxConfidence: Double = 0.6, maxWaits: Int = 3, nextDone: Double = 0.85, postconditionNotNo: Double = 0.45
   ) {
+    self.nextDone = nextDone
+    self.postconditionNotNo = postconditionNotNo
     self.groundingConfidence = groundingConfidence
     self.groundingMargin = groundingMargin
     self.precondition = precondition
@@ -59,6 +67,28 @@ public struct EscalationThresholds: Codable, Sendable, Equatable {
   }
 
   public static let startValues = EscalationThresholds()
+
+  enum CodingKeys: String, CodingKey {
+    case groundingConfidence, groundingMargin, precondition, risk, postcondition, maxAttempts, anomaly
+    case boxConfidence, maxWaits, nextDone, postconditionNotNo
+  }
+
+  /// Every field falls back to its start value, so stored settings decode after fields are added.
+  public init(from decoder: any Decoder) throws {
+    let c = try decoder.container(keyedBy: CodingKeys.self)
+    let d = EscalationThresholds()
+    groundingConfidence = try c.decodeIfPresent(Double.self, forKey: .groundingConfidence) ?? d.groundingConfidence
+    groundingMargin = try c.decodeIfPresent(Double.self, forKey: .groundingMargin) ?? d.groundingMargin
+    precondition = try c.decodeIfPresent(Double.self, forKey: .precondition) ?? d.precondition
+    risk = try c.decodeIfPresent(Double.self, forKey: .risk) ?? d.risk
+    postcondition = try c.decodeIfPresent(Double.self, forKey: .postcondition) ?? d.postcondition
+    maxAttempts = try c.decodeIfPresent(Int.self, forKey: .maxAttempts) ?? d.maxAttempts
+    anomaly = try c.decodeIfPresent(Double.self, forKey: .anomaly) ?? d.anomaly
+    boxConfidence = try c.decodeIfPresent(Double.self, forKey: .boxConfidence) ?? d.boxConfidence
+    maxWaits = try c.decodeIfPresent(Int.self, forKey: .maxWaits) ?? d.maxWaits
+    nextDone = try c.decodeIfPresent(Double.self, forKey: .nextDone) ?? d.nextDone
+    postconditionNotNo = try c.decodeIfPresent(Double.self, forKey: .postconditionNotNo) ?? d.postconditionNotNo
+  }
 }
 
 /// Parameters of the live transcription loop (VOICE.md), not hard-coded.

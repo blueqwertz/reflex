@@ -63,18 +63,25 @@ public struct URLSessionTransport: HTTPTransport {
     for (key, value) in request.headers { urlRequest.setValue(value, forHTTPHeaderField: key) }
     urlRequest.httpBody = request.body
     let session = self.session
-    // dataTask + continuation works on both Darwin and swift-corelibs-foundation.
-    let (data, response): (Data, URLResponse) = try await withCheckedThrowingContinuation { continuation in
-      let task = session.dataTask(with: urlRequest) { data, response, error in
-        if let error {
-          continuation.resume(throwing: error)
-        } else if let response {
-          continuation.resume(returning: (data ?? Data(), response))
-        } else {
-          continuation.resume(throwing: URLError(.badServerResponse))
+    // dataTask + continuation works on both Darwin and swift-corelibs-foundation. Cancelling the
+    // Swift task cancels the request at once (Stop must not wait for a model to answer).
+    let box = DataTaskBox()
+    let (data, response): (Data, URLResponse) = try await withTaskCancellationHandler {
+      try await withCheckedThrowingContinuation { continuation in
+        let task = session.dataTask(with: urlRequest) { data, response, error in
+          if let error {
+            continuation.resume(throwing: error)
+          } else if let response {
+            continuation.resume(returning: (data ?? Data(), response))
+          } else {
+            continuation.resume(throwing: URLError(.badServerResponse))
+          }
         }
+        box.set(task)
+        task.resume()
       }
-      task.resume()
+    } onCancel: {
+      box.cancel()
     }
     guard let http = response as? HTTPURLResponse else { throw URLError(.badServerResponse) }
     var headers: [String: String] = [:]
@@ -82,5 +89,28 @@ public struct URLSessionTransport: HTTPTransport {
       if let key = key as? String { headers[key] = "\(value)" }
     }
     return HTTPResponse(status: http.statusCode, headers: headers, body: data)
+  }
+}
+
+/// The running data task, so a cancellation that arrives before or after it starts cancels it.
+private final class DataTaskBox: @unchecked Sendable {
+  private let lock = NSLock()
+  private var task: URLSessionDataTask?
+  private var cancelled = false
+
+  func set(_ task: URLSessionDataTask) {
+    lock.lock()
+    self.task = task
+    let cancel = cancelled
+    lock.unlock()
+    if cancel { task.cancel() }
+  }
+
+  func cancel() {
+    lock.lock()
+    cancelled = true
+    let task = self.task
+    lock.unlock()
+    task?.cancel()
   }
 }

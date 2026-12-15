@@ -25,6 +25,8 @@ final class AppController {
 
   /// The running task, if any. Cancelling it stops the orchestrator at its next checkpoint.
   var currentTask: Task<Void, Never>?
+  /// Bumped by Stop: the cancelled task's late result is then ignored.
+  var taskGeneration = 0
   /// Hooks set by the voice pipeline (`AppController+Voice.swift`).
   var voice: VoiceInput?
   /// Driver, perception and actuation, created on the first task (`AppController+Task.swift`).
@@ -92,6 +94,10 @@ final class AppController {
     startTask(request)
   }
 
+  /// Stop button, kill switch, Escape: ends the task at once. The UI shows "Gestoppt" right away,
+  /// model requests are cancelled, and the driver is shut down so an action in progress (typing a
+  /// long text) ends with it; the next task starts a fresh driver. The cancelled task is not
+  /// awaited, and a new task may start immediately.
   func stopTask(reason: String) {
     presenter.stopRequested()
     guard let task = currentTask else {
@@ -101,6 +107,10 @@ final class AppController {
     }
     log.notice("stopping task: \(reason)")
     task.cancel()
+    currentTask = nil
+    taskGeneration += 1
+    presenter.halt(AgentStatus(phase: .stopped, activity: StatusText(language: settings.language).stopped))
+    shutdownPipeline()
   }
 
   // MARK: Push-to-talk
@@ -174,8 +184,10 @@ final class AppController {
     guard currentTask == nil else { return }
     let presenter = self.presenter
     // Runs as the current task so Stop and the kill switch cancel it like a real one (§9 M1).
+    presenter.resume()
+    let generation = taskGeneration
     currentTask = Task { @MainActor [weak self] in
-      defer { self?.currentTask = nil }
+      defer { if self?.taskGeneration == generation { self?.currentTask = nil } }
       do {
         var elapsed = 0.0
         for (status, at) in steps {
