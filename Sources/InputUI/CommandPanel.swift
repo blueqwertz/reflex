@@ -137,7 +137,11 @@ struct CommandPanelView: View {
       ZStack(alignment: .leading) {
         // axis: .vertical keeps the field backed by a text view focused or not. The single-line
         // field swaps its cell for a field editor on focus, which shifted the text a few points.
-        TextField("Was soll ich tun?", text: $model.text, axis: .vertical)
+        // No placeholder while the live transcript is drawn over the empty field.
+        TextField(
+          "", text: $model.text,
+          prompt: model.provisional.isEmpty && !model.isListening ? Text("Was soll ich tun?") : Text(""),
+          axis: .vertical)
           .textFieldStyle(.plain)
           .font(.system(size: 20))
           .lineLimit(1)
