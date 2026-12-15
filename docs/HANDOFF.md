@@ -4,6 +4,8 @@
 > Stand: 15.12.2026. Alles mit **(prüfen)** ist nicht verifiziert und muss vor der Nutzung gegen Doku/Code geprüft werden.
 >
 > **Revision 1 (15.12.2026):** §2–§4 (und abhängige Stellen in §6.5, §7, §8, §9, §12, §13) nach der Code-Analyse der Referenz-Projekte überarbeitet (Details und Begründung: [`REUSE-ANALYSIS.md`](REUSE-ANALYSIS.md)). Kurz: Wahrnehmung und Ausführung kommen 1:1 aus dem **Computer-use-Treiber von Atd** (eigener Hilfsprozess), der virtuelle Cursor 1:1 aus **open-computer-use**. **AXorcist entfällt.** Die Status-Pille bauen wir selbst.
+>
+> **Revision 2 (15.12.2026):** Spracheingabe lokal und live mit **Cohere Transcribe 2** über **FluidAudio** (Details: [`VOICE.md`](VOICE.md)); §3, §4, §7, §9 angepasst. Neuer Grundsatz in **§11: Jedes Modell (Sprache, Entscheidung, Denken) ist austauschbar**, damit wir immer das beste aktuelle Modell nutzen können.
 
 ---
 
@@ -53,7 +55,7 @@ Was wir trotzdem von Peekaboo lernen können (Code lesen, nicht importieren):
 | Host-Seite des Treibers | Atd `AIShell/Computer/Engines/Driver/DriverClient.swift` + `DriverProcess.swift` | MIT | **adaptieren** (~390 Z.) | `AICore`-Bezüge (Logging, Hilfstypen) durch eigene ersetzen. |
 | Globaler Hotkey | **KeyboardShortcuts** (sindresorhus) | MIT | SPM | Für ⌥Space und den Kill-Switch, mit Recorder-UI für Einstellungen. |
 | Push-to-talk (Modifier halten) | eigen (~80 Z.), Vorlage Atd `Hotkeys/ModifierTapMonitor.swift` und Spit `HotkeyManager.swift` | – | Code lesen | Reine Modifier-Tasten (rechte ⌥) gehen nicht mit KeyboardShortcuts: globaler `NSEvent`-Monitor auf `.flagsChanged` (braucht Bedienungshilfen, haben wir ohnehin). |
-| Spracheingabe | **Apple SpeechAnalyzer / SpeechTranscriber** (macOS 26, **(prüfen)**) | Apple SDK | – | Kein Fremdpaket, on-device. Fallback: `SFSpeechRecognizer` nach Vorlage Spit `LiveSpeechRecognizer.swift` (MIT). WhisperKit nur, falls beides nicht reicht. |
+| Spracheingabe | **Cohere Transcribe 2.0 Nano** (optional 2.0) über **FluidAudio** (`FluidInference/FluidAudio`, `CoherePipeline`, Core ML / Neural Engine) + Silero-VAD aus FluidAudio | Apache 2.0 (Modell und Paket) | SPM | Lokal, ~150 ms pro Zwischenstand mit Nano. Live-Schleife selbst (~200 Z.) nach simonw `cohere-transcribe-ui/server.py`. Fallback: Apple `SpeechAnalyzer`. Siehe [`VOICE.md`](VOICE.md). Hinter dem Protokoll `SpeechToText` (§11). |
 | Screenshots | **ScreenCaptureKit** | Apple SDK | – | Eigene Fenster per `SCContentFilter` ausschließen (siehe §8). Für Fenster auf anderen Spaces: `capture` des Atd-Treibers. |
 | Virtueller Cursor | **open-computer-use** (`iFurySt/open-codex-computer-use`, Cursor-Dateien s. §2) | MIT | **Vendoring 1:1** nach `Vendor/OCUCursor` | Einzige Patches: Steuerung über eigene Konfiguration statt `OPEN_COMPUTER_USE_*`-Umgebungsvariablen, nötige Typen `public`. |
 | Eingabe-Panel | eigen (~150 Zeilen) | – | – | `NSPanel` mit `.nonactivatingPanel`, `.floating`, randlos, schließt bei Fokusverlust/Escape. |
@@ -69,7 +71,7 @@ Bewusst **nicht** verwenden:
 - **AXorcist**: entfällt (Revision 1). Der Atd-Treiber bringt seine eigene AX-Schicht mit; zwei AX-Schichten wären doppelter Code. Nur wieder aufnehmen, falls wir AX-Observer fürs Warten nach Aktionen brauchen (§8.6) und sie nicht in ~50 Zeilen selbst schreiben wollen.
 - open-computer-use **als Ganzes** (`OpenComputerUseKit`): liefert Text für LLMs, strukturierte Elemente sind `internal`, zieht Locked-Use, einen C-Target und libwebp mit.
 - Atds **Island**, **Pointer**, Agent-Service (TypeScript), Web-UI.
-- mac-cua (Python), agent-desktop (Rust, nur via C-FFI; bleibt Referenz für §6.5), FluidVoice (GPLv3 → kein Code übernehmen).
+- mac-cua (Python), agent-desktop (Rust, nur via C-FFI; bleibt Referenz für §6.5), FluidVoice (GPLv3 → kein Code übernehmen; **nicht verwechseln** mit dem Swift-SDK FluidAudio, Apache 2.0, das wir nutzen).
 - Tachikoma / andere LLM-Abstraktionen: unnötige Abhängigkeit für zwei HTTP-Clients.
 
 ---
@@ -83,7 +85,7 @@ Bewusst **nicht** verwenden:
 │   ├ HotkeyService (KeyboardSh.)   ├ StatusPill (eigen: Status, Schritt, Stop,         │
 │   ├ PushToTalk (flagsChanged)     │   Bestätigung riskanter Aktionen)                 │
 │   ├ CommandPanel (NSPanel)        └ VirtualCursor  ◄── Vendor/OCUCursor (1:1)         │
-│   └ VoiceService (SpeechAnalyzer)                                                     │
+│   └ VoiceService: LiveTranscriber + SpeechToText (Cohere/FluidAudio; Fallback Apple)  │
 │                                                                                       │
 │  ReflexCore: Orchestrator (State Machine)  ◄──── Kill-Switch (Hotkey/Stop) ────►      │
 │   └ Minds: System2Client (Claude) · System1Client (Jev)                               │
@@ -249,7 +251,7 @@ Erfolgreich abgelaufene Pläne als parametrisierte **Routinen** speichern. Beim 
 **Eingabe-Panel**
 - Globaler Hotkey (Default ⌥Space, konfigurierbar) öffnet ein zentriertes, randloses `NSPanel` (nicht aktivierend, über Vollbild-Apps, `canJoinAllSpaces` + `fullScreenAuxiliary`), ca. 640×56 px, Glas-Optik.
 - Enter startet die Aufgabe, Escape schließt.
-- Push-to-talk: rechte ⌥ halten. Geklärt (Revision 1): Mit KeyboardShortcuts nicht machbar, weil es keine reinen Modifier-Kürzel kennt. Stattdessen globaler `NSEvent`-Monitor auf `.flagsChanged` (Vorlagen: Atd `ModifierTapMonitor`, Spit `HotkeyManager`). Live-Transkript im Panel, Loslassen = absenden.
+- Push-to-talk: rechte ⌥ halten. Geklärt (Revision 1): Mit KeyboardShortcuts nicht machbar, weil es keine reinen Modifier-Kürzel kennt. Stattdessen globaler `NSEvent`-Monitor auf `.flagsChanged` (Vorlagen: Atd `ModifierTapMonitor`, Spit `HotkeyManager`). Live-Transkript im Panel wie bei der Claude-App: vorläufiger Text läuft mit (alle ~0,3 s neu), wird nach ~1 s Pause fest; Loslassen schreibt sofort fest und sendet ab. Details: [`VOICE.md`](VOICE.md).
 
 **Status-Badge (MVP, statt Agent-Bubble)**
 - Vorbild (Referenz-Screenshot vom Nutzer): dunkle, abgerundete Pille oben mittig am Bildschirm, ca. 36–44 px hoch. Links ein farbiger Statuspunkt, daneben eine Zeile Text im Format „Tätigkeit · Ziel“ (z. B. „Opening an app · Calculator“, auf Deutsch „Öffne App · Rechner“, „Klicke · Neue Notiz“, „Prüfe Ergebnis…“, „Plane…“), rechts ein abgesetzter **Stop**-Button (Quadrat-Icon + „Stop“).
@@ -296,7 +298,7 @@ Erfolgreich abgelaufene Pläne als parametrisierte **Routinen** speichern. Beim 
 - ✔ App startet, Berechtigungen bleiben nach Rebuild erhalten.
 
 **M1 – Eingabe + Overlay (ohne KI)**
-- Hotkey öffnet Panel; Push-to-talk mit SpeechAnalyzer; Status-Badge oben mittig mit Stop-Button; virtueller Cursor (`Vendor/OCUCursor`) mit Demo-Animation; Kill-Switch.
+- Hotkey öffnet Panel; Push-to-talk mit Live-Transkription (Cohere Transcribe 2 Nano über FluidAudio, Fallback SpeechAnalyzer); Status-Badge oben mittig mit Stop-Button; virtueller Cursor (`Vendor/OCUCursor`) mit Demo-Animation; Kill-Switch.
 - ✔ Text/Sprache landet als String im Orchestrator; Cursor fliegt zu einer Test-Koordinate.
 
 **M2 – Wahrnehmung + Ausführung (ohne KI)**
@@ -313,7 +315,7 @@ Erfolgreich abgelaufene Pläne als parametrisierte **Routinen** speichern. Beim 
 - ✔ Benchmark-Aufgaben (§10) laufen Ende-zu-Ende; Eskalationen erscheinen im Log mit Grund.
 
 **M5 – Feinschliff**
-- Einstellungen (Hotkeys, Schwellen, Modelle, App-Sperrliste), Verlauf, Fehlermeldungen im Status-Badge.
+- Einstellungen (Hotkeys, Schwellen, Modelle pro Rolle laut §11, App-Sperrliste), Verlauf, Fehlermeldungen im Status-Badge.
 - Replay-Tool: DecisionLog-Einträge erneut gegen Jev schicken, um Schwellen/Fragetexte offline zu vergleichen.
 
 ---
@@ -335,9 +337,34 @@ Für jede Aufgabe loggen: Erfolg, Gesamtdauer, Anzahl Jev-Calls, Anzahl Claude-C
 
 ## 11. Modelle & Konfiguration
 
-- System 2: `claude-sonnet-5-5` als Standard (Planen/Reparieren), optional `claude-opus-5-5` für schwierige Reparaturen. Modell-IDs in Settings, nicht hart codieren.
+### Grundsatz: Jedes Modell ist austauschbar
+
+Modelle werden schnell besser. Reflex muss jederzeit auf das beste aktuelle Modell wechseln können, **ohne Umbau**, im Idealfall nur durch eine Einstellung. Das gilt für alle drei Rollen:
+
+| Rolle | Protokoll (in `ReflexCore`) | Standard heute | Austausch durch |
+|---|---|---|---|
+| Sprache (Hören) | `SpeechToText` | Cohere Transcribe 2.0 Nano (FluidAudio, lokal) | anderes Cohere-Modell, anderes FluidAudio-Modell (Parakeet, Canary …), Apple `SpeechAnalyzer`, Cloud-API |
+| Entscheiden (System 1) | `DecisionModel` | Jev `jev-latest` (TypeSafe) | neue Jev-Version, anderes Entscheidungs-/Klassifikationsmodell, kleines LLM mit strukturierter Ausgabe |
+| Denken (System 2) | `ReasoningModel` | Claude (`claude-sonnet-5-5`, für schwierige Reparaturen `claude-opus-5-5`) | neueres Claude-Modell per ID, anderer Anbieter |
+
+Regeln:
+1. **Der Orchestrator kennt nur die Protokolle**, nie einen konkreten Anbieter. Anbieter-Code liegt in eigenen Adaptern (`Minds/Adapters/<Anbieter>`, `InputUI/Speech/<Backend>`).
+2. **Die Protokolle beschreiben unsere Bedürfnisse, nicht die API eines Anbieters.**
+   - `SpeechToText`: `transcribe(audio, language?, mode) async -> Transcript` (mit optionalen Wort-Zeitstempeln). Fähigkeiten (Sprachen, Zeitstempel, Geschwindigkeit) als Metadaten, damit die Live-Schleife z. B. die Zwischenstand-Rate anpasst.
+   - `DecisionModel`: `decide(state, questions) async -> Answers` mit unseren eigenen Fragetypen (`choice`, `score`, `yesNo`, `box`) und Wahrscheinlichkeiten. Jev ist ein Adapter darauf. Ein Adapter darf melden, welche Fragetypen er kann.
+   - `ReasoningModel`: `plan(request, context) async -> Plan` und `repair(...) async -> PlanPatch` mit unserem JSON-Schema aus §6.2. Wie das Schema durchgesetzt wird (Tool-Use, strukturierte Ausgabe), ist Sache des Adapters.
+3. **Modell-IDs, Endpunkte und Parameter stehen in den Einstellungen**, nicht im Code. Pro Rolle: Anbieter, Modell-ID, ggf. Endpunkt-URL, Schwellen. Neue Modell-IDs eines bekannten Anbieters brauchen **keinen** neuen Build.
+4. **Lokale Modelle** (Sprache) werden über eine Modell-Registry nachgeladen (FluidAudio lädt von Hugging Face); die Liste der angebotenen Modelle ist Konfiguration, kein Code.
+5. **Eskalationsschwellen (§6.4) gehören zum Modell**, nicht global: Ein neues Entscheidungsmodell ist anders kalibriert. Schwellen pro Modell-ID speichern.
+6. **Vergleichbarkeit:** Das DecisionLog speichert pro Eintrag Rolle, Anbieter und Modell-ID. Das Replay-Tool (M5) kann denselben Log gegen ein anderes Modell laufen lassen. So prüfen wir ein neues Modell, bevor wir umstellen.
+7. Mindestens zwei Adapter pro Rolle früh einbauen (z. B. Sprache: Cohere + Apple), damit die Abstraktion von Anfang an echt ist und nicht nur auf dem Papier steht.
+
+### Standardwerte
+
+- System 2: `claude-sonnet-5-5` (Planen/Reparieren), optional `claude-opus-5-5` für schwierige Reparaturen.
 - System 1: `jev-latest`.
-- Keys: `ANTHROPIC_API_KEY`, `TYPESAFE_API_KEY` → beim ersten Start abfragen, im Keychain speichern.
+- Sprache: Cohere Transcribe 2.0 Nano (`FluidInference/cohere-transcribe-2.0-nano-coreml`, `q8`), Sprache Deutsch, Modus `clean`; optional 2.0 zum Festschreiben.
+- Keys: `ANTHROPIC_API_KEY`, `TYPESAFE_API_KEY` → beim ersten Start abfragen, im Keychain speichern. Weitere Anbieter-Keys ebenso.
 
 ---
 
@@ -364,4 +391,5 @@ Für jede Aufgabe loggen: Erfolg, Gesamtdauer, Anzahl Jev-Calls, Anzahl Claude-C
 - open-computer-use: https://github.com/iFurySt/open-codex-computer-use (Fork: https://github.com/Aradotso/OpenAra)
 - Peekaboo (Referenz): https://github.com/openclaw/Peekaboo · Visualizer: `docs/visualizer.md`
 - Spit (Diktat-Referenz): https://github.com/Draxo-io/spit
+- Spracheingabe: [`VOICE.md`](VOICE.md) · FluidAudio https://github.com/FluidInference/FluidAudio · Cohere Transcribe 2.0 Nano https://huggingface.co/CohereLabs/cohere-transcribe-2.0-nano · Live-Vorlagen https://github.com/simonw/cohere-transcribe-ui und https://huggingface.co/spaces/rjwittams/earshot
 - OpenAI Skydive (Vorbild): https://openai.com/index/meet-skydive/

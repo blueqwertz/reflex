@@ -10,9 +10,13 @@ repos=(
   JUNERDD/Atd
   vercel-labs/agent-desktop
   Draxo-io/spit
+  FluidInference/FluidAudio
+  simonw/cohere-transcribe-ui
+  https://huggingface.co/spaces/rjwittams/earshot
 )
 for r in "${repos[@]}"; do
   dir="references/${r##*/}"
-  if [ -d "$dir/.git" ]; then git -C "$dir" pull --ff-only --depth 1 -q; else git clone --depth 1 -q "https://github.com/$r.git" "$dir"; fi
+  case "$r" in https://*) url="$r" ;; *) url="https://github.com/$r.git" ;; esac
+  if [ -d "$dir/.git" ]; then git -C "$dir" pull --ff-only --depth 1 -q; else git clone --depth 1 -q "$url" "$dir"; fi
   echo "✓ $r"
 done

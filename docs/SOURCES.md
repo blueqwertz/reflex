@@ -14,8 +14,11 @@ Wer Code übernimmt, trägt ihn mit Lizenz in `THIRD_PARTY_NOTICES.md` ein.
 | [open-computer-use](https://github.com/iFurySt/open-codex-computer-use) | MIT | Swift | **Vendoring 1:1** (Cursor) + Referenz | `SoftwareCursorOverlay`, `CursorMotionModel`, Glyph-Renderer, `CursorWindowAnchor` → `Vendor/OCUCursor`. Docs zu Klick-/Wert-Verifikation. |
 | [Atd](https://github.com/JUNERDD/Atd) | MIT | Swift / TypeScript | **Vendoring 1:1** (Treiber) + Referenz | `AIComputerDriver{,Kit}` → `Vendor/AtdDriver` als Hilfsprozess `reflex-driver`; `DriverClient` adaptiert. Außerdem Vorlage für: Panel-UX (⌘⇧Space), Berechtigungs-Onboarding, Computer-use-Steuerung und Freigaben pro App, Signierung/Notarisierung. Siehe `DESIGN.md`, `apps/`, `crates/`. |
 | [agent-desktop](https://github.com/vercel-labs/agent-desktop) | Apache-2.0 | Rust | Referenz | AX-Baum als JSON mit Refs pro Element, Snapshot→Act→Snapshot-Schleife, Filter für interaktive Elemente (`-i`), Umgang mit Permissions. Gute Vorlage für den **CandidateBuilder** (§6.5). Optional als Notfall-CLI. |
-| [Spit](https://github.com/Draxo-io/spit) | MIT | Swift | Referenz | Hotkey + Diktat |
-| [WhisperKit](https://github.com/argmaxinc/WhisperKit) | MIT (prüfen) | Swift | Fallback für Sprache | – |
+| [Spit](https://github.com/Draxo-io/spit) | MIT | Swift | Referenz | Modifier-Hotkey |
+| [FluidAudio](https://github.com/FluidInference/FluidAudio) | Apache-2.0 | Swift | **SPM-Abhängigkeit** | `CoherePipeline` (Cohere Transcribe 2.0 / Nano auf Core ML), Silero-VAD. Siehe `VOICE.md`. |
+| [Cohere Transcribe 2.0 Nano](https://huggingface.co/CohereLabs/cohere-transcribe-2.0-nano) | Apache-2.0 | Modell | **Modell** (über FluidAudio) | Lokale Spracherkennung, 14 Sprachen |
+| [cohere-transcribe-ui](https://github.com/simonw/cohere-transcribe-ui) | Apache-2.0 | Python/JS/Zig | Referenz | Live-Schleife `server.py` `LiveSession` → Vorlage für `LiveTranscriber` |
+| [earshot](https://huggingface.co/spaces/rjwittams/earshot) | Apache-2.0 | JS (ONNX Web) | Referenz | `js/live.js`: dieselbe Live-Logik, plus Drosselung der Zwischenstände |
 
 ## Hinweise
 

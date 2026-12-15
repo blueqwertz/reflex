@@ -51,13 +51,17 @@ Wie beim Menschen: Eine Überweisung überlegt man sich einmal bewusst, das Klic
 
 ## ✨ Geplante Features (MVP)
 
-- **Spotlight-artiges Eingabefeld** per globalem Hotkey (⌥Space), Text oder Push-to-talk (on-device Spracherkennung)
+- **Spotlight-artiges Eingabefeld** per globalem Hotkey (⌥Space), Text oder Push-to-talk mit **lokaler Live-Transkription** (Cohere Transcribe 2, Text läuft beim Sprechen mit)
 - **Status-Badge oben mittig** mit farbigem Statuspunkt, aktuellem Schritt („Klicke · Neue Notiz“) und Stop-Button
 - **Virtueller Cursor** mit Bezier-Animation und Klick-Ring; die echte Maus bleibt unberührt
 - **Bestätigung riskanter Aktionen** (senden, löschen, zahlen) direkt im Badge
 - **Kill-Switch** über Stop-Button, ⌃⌥⎋ oder Escape
 - **DecisionLog** (JSONL) für jede Entscheidung, Grundlage zum Tunen der Schwellen
 - **Datenschutz:** Sperrliste für Apps (Passwortmanager, Banking), API-Keys nur im Keychain
+
+## 🔄 Modelle austauschbar
+
+Sprache, Entscheiden und Denken laufen hinter eigenen Schnittstellen (`SpeechToText`, `DecisionModel`, `ReasoningModel`). Welches Modell dahinter steckt, ist eine Einstellung. So kann Reflex immer das beste aktuelle Modell nutzen.
 
 ## 🏗️ Architektur
 
@@ -72,7 +76,7 @@ Wie beim Menschen: Eine Überweisung überlegt man sich einmal bewusst, das Klic
 | `DriverHost` | Verbindung zu `reflex-driver`: AX-Snapshot, AX-Aktionen, CGEvent-Fallback (Treiber 1:1 aus Atd) |
 
 **Übernommen (1:1, vendored):** Computer-use-Treiber aus [Atd](https://github.com/JUNERDD/Atd) · virtueller Cursor aus [open-computer-use](https://github.com/iFurySt/open-codex-computer-use)
-**Pakete:** [KeyboardShortcuts](https://github.com/sindresorhus/KeyboardShortcuts) · SpeechAnalyzer · ScreenCaptureKit · XcodeGen
+**Pakete:** [KeyboardShortcuts](https://github.com/sindresorhus/KeyboardShortcuts) · [FluidAudio](https://github.com/FluidInference/FluidAudio) (Cohere Transcribe 2) · ScreenCaptureKit · XcodeGen
 **Referenz-Code (nur lesen):** [Peekaboo](https://github.com/openclaw/Peekaboo) · [agent-desktop](https://github.com/vercel-labs/agent-desktop) · [Spit](https://github.com/Draxo-io/spit)
 
 Selbst gebaut wird nur das Verbindungsstück: Orchestrator, CandidateBuilder, Jev- und Claude-Client, Status-Pille, Eingabe-Panel.

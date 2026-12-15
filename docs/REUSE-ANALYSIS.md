@@ -74,7 +74,7 @@ Kein Swift, macOS-Teil allein ~64k Zeilen Rust. Einbinden widerspricht §3. Lese
 | `OverlayUI/StatusPill` | **eigen**, Optik nach Atd-Island | Verbindungsstück | ~300 Z. |
 | `InputUI/HotkeyService` | KeyboardShortcuts (SPM) + Modifier-Monitor nach Atd/Spit | Paket + Referenz | ~100 Z. |
 | `InputUI/CommandPanel` | **eigen** | Verbindungsstück | ~150 Z. |
-| `InputUI/VoiceService` | **eigen** (SpeechAnalyzer), Spit als Fallback-Vorlage | Verbindungsstück | ~150 Z. |
+| `InputUI/VoiceService` | **FluidAudio** (Cohere Transcribe 2 + Silero-VAD) + Live-Schleife nach simonw (Revision 2, siehe `VOICE.md`) | Paket + Verbindungsstück | ~350 Z. |
 | `Minds/System1Client` (Jev) | **eigen** (URLSession) | Verbindungsstück | ~300 Z. |
 | `Minds/System2Client` (Claude) | **eigen** (URLSession, Tool-Use) | Verbindungsstück | ~300 Z. |
 | `ReflexCore/Orchestrator` | **eigen** | **Kern** | ~600 Z. |
