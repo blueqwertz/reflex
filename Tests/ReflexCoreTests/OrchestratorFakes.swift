@@ -51,11 +51,11 @@ actor FakePerceiver: Perceiver {
   func frontmostApp() async -> AppRef? { app }
   func runningAppNames() async -> [String] { ["Finder", "Notizen"] }
 
-  func observe(_ app: AppRef, includeScreenshot: Bool) async throws -> Observation {
+  func observe(_ app: AppRef, includeScreenshot: Bool) async throws -> AppObservation {
     observations += 1
     snapshotCounter += 1
-    if blocked { return Observation(app: app, blocked: true) }
-    return Observation(
+    if blocked { return AppObservation(app: app, blocked: true) }
+    return AppObservation(
       app: app, windowId: 11, windowTitle: "Notizen", snapshot: notesSnapshot("s\(snapshotCounter)"),
       screenshot: includeScreenshot ? screenshot : nil)
   }

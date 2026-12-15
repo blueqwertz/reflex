@@ -35,7 +35,7 @@ public struct Screenshot: Sendable, Equatable {
   }
 }
 
-public struct Observation: Sendable, Equatable {
+public struct AppObservation: Sendable, Equatable {
   public var app: AppRef
   public var windowId: Int?
   public var windowTitle: String?
@@ -63,7 +63,7 @@ public protocol Perceiver: Sendable {
   func frontmostApp() async -> AppRef?
   func runningAppNames() async -> [String]
   /// Snapshot (and optionally a screenshot) of the app's main window.
-  func observe(_ app: AppRef, includeScreenshot: Bool) async throws -> Observation
+  func observe(_ app: AppRef, includeScreenshot: Bool) async throws -> AppObservation
 }
 
 /// One element the decision model may pick.

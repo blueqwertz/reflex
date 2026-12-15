@@ -406,7 +406,7 @@ public actor Orchestrator {
     settings.sendScreenshots && deps.decision.capabilities.supportsImages
   }
 
-  private func locateByBox(_ step: Step, app: AppRef, observation: Observation) async throws -> DriverPoint? {
+  private func locateByBox(_ step: Step, app: AppRef, observation: AppObservation) async throws -> DriverPoint? {
     guard canUseImages, deps.decision.capabilities.supports(.box(imageRef: "")) else { return nil }
     let withShot =
       observation.screenshot != nil ? observation : try await deps.perceiver.observe(app, includeScreenshot: true)

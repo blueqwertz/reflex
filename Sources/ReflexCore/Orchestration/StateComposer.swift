@@ -43,7 +43,7 @@ public enum StateComposer {
   }
 
   /// The common header: app, window, focus, step.
-  static func header(_ observation: Observation, step: Step) -> [String] {
+  static func header(_ observation: AppObservation, step: Step) -> [String] {
     var lines: [String] = []
     lines.append("App: \(observation.app.displayName)\(observation.app.bundleId.map { " (\($0))" } ?? "")")
     if let title = observation.windowTitle ?? observation.snapshot?.windowTitle, !title.isEmpty {
@@ -72,7 +72,7 @@ public enum StateComposer {
 
   /// Grounding (when the step targets an element and there are candidates), risk, precondition.
   public static func preCheck(
-    step: Step, observation: Observation, candidates: CandidateSet?, outline: [String]
+    step: Step, observation: AppObservation, candidates: CandidateSet?, outline: [String]
   ) -> PreCheck {
     var lines = header(observation, step: step)
     if let candidates, !candidates.candidates.isEmpty {
@@ -112,7 +112,7 @@ public enum StateComposer {
   }
 
   /// Locate the target on the screenshot when AX is thin or the choice was unsure.
-  public static func boxCheck(step: Step, observation: Observation) -> DecisionRequest? {
+  public static func boxCheck(step: Step, observation: AppObservation) -> DecisionRequest? {
     guard let shot = observation.screenshot else { return nil }
     var lines = header(observation, step: step)
     lines.append("Screenshot of the window: \(shot.image.ref)")
@@ -135,7 +135,7 @@ public enum StateComposer {
     ChoiceOption("escalate", "Something unexpected happened; the plan needs to be rethought"),
   ]
 
-  public static func postCheck(step: Step, observation: Observation, outline: [String]) -> DecisionRequest {
+  public static func postCheck(step: Step, observation: AppObservation, outline: [String]) -> DecisionRequest {
     var lines = header(observation, step: step)
     if let i = lines.firstIndex(where: { $0.hasPrefix("Planned action:") }) {
       lines[i] = "Action just performed: \(actionSummary(step.action))"

@@ -43,14 +43,14 @@ public actor LivePerceiver: Perceiver {
     }
   }
 
-  public func observe(_ app: AppRef, includeScreenshot: Bool) async throws -> Observation {
+  public func observe(_ app: AppRef, includeScreenshot: Bool) async throws -> AppObservation {
     if let bundle = app.bundleId?.lowercased(), blockedBundleIds.contains(bundle) {
-      return Observation(app: app, blocked: true)
+      return AppObservation(app: app, blocked: true)
     }
-    guard app.pid != ownPid else { return Observation(app: app) }
+    guard app.pid != ownPid else { return AppObservation(app: app) }
     guard let window = WindowLocator.mainWindow(pid: app.pid) else {
       // No normal window (e.g. a menu bar app or an app still launching).
-      return Observation(app: app)
+      return AppObservation(app: app)
     }
     let target = DriverTarget(pid: app.pid, windowId: window.windowId)
     if !prepared.contains(app.pid) {
@@ -76,7 +76,7 @@ public actor LivePerceiver: Perceiver {
         log.notice("screenshot of \(app.displayName) failed: \(String(describing: error))")
       }
     }
-    return Observation(
+    return AppObservation(
       app: app, windowId: window.windowId, windowTitle: snapshot.windowTitle ?? window.title, snapshot: snapshot,
       screenshot: screenshot)
   }
