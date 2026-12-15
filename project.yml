@@ -1,0 +1,119 @@
+# XcodeGen source of truth for the thin App target (pattern from Atd `apps/macos/project.yml`).
+# The generated Reflex.xcodeproj is not checked in: `xcodegen generate` (or scripts/build-app.sh).
+# All logic lives in the Reflex Swift package next to this file.
+name: Reflex
+options:
+  developmentLanguage: de
+  deploymentTarget:
+    macOS: '26.0'
+  createIntermediateGroups: true
+settings:
+  base:
+    MACOSX_DEPLOYMENT_TARGET: '26.0'
+    SWIFT_VERSION: '6.0'
+    SWIFT_STRICT_CONCURRENCY: complete
+    MARKETING_VERSION: 0.1.0
+    CURRENT_PROJECT_VERSION: '1'
+    ARCHS: arm64
+    # Signing is set from outside (never in this file): pass build settings to xcodebuild, e.g.
+    #   xcodebuild ... REFLEX_CODE_SIGN_IDENTITY="Apple Development: Name (TEAMID)" REFLEX_DEVELOPMENT_TEAM=TEAMID
+    # or use scripts/build-app.sh, which reads the same names from the environment.
+    # Without an identity the build is ad hoc ("-"): it runs, but TCC grants (Accessibility,
+    # Screen Recording) are lost on every rebuild (HANDOFF §8.1). Use a fixed identity.
+    CODE_SIGN_IDENTITY: '$(REFLEX_CODE_SIGN_IDENTITY:default=-)'
+    DEVELOPMENT_TEAM: '$(REFLEX_DEVELOPMENT_TEAM)'
+    CODE_SIGN_KEYCHAIN: '$(REFLEX_SIGNING_KEYCHAIN)'
+    CODE_SIGN_STYLE: Manual
+    ENABLE_HARDENED_RUNTIME: YES
+    ENABLE_USER_SCRIPT_SANDBOXING: YES
+    DEAD_CODE_STRIPPING: YES
+  # Debug and Release have different bundle ids so both can be installed side by side; each keeps
+  # its own TCC grants.
+  configs:
+    Debug:
+      REFLEX_BUNDLE_ID: at.reflex.app.dev
+      REFLEX_DISPLAY_NAME: Reflex Dev
+    Release:
+      REFLEX_BUNDLE_ID: at.reflex.app
+      REFLEX_DISPLAY_NAME: Reflex
+      CODE_SIGN_INJECT_BASE_ENTITLEMENTS: NO
+packages:
+  Reflex:
+    path: .
+  AtdDriver:
+    path: Vendor/AtdDriver
+targets:
+  Reflex:
+    type: application
+    platform: macOS
+    sources:
+      - path: App
+        excludes:
+          - Info.plist
+          - Reflex.entitlements
+    dependencies:
+      - package: Reflex
+        product: ReflexApp
+      # The computer-use driver helper, signed with the app's identity and copied next to the
+      # main executable (Contents/MacOS/reflex-driver). The app spawns it directly, so it inherits
+      # the app's TCC grants. Never linked into the app.
+      - target: reflex-driver
+        embed: true
+        codeSign: true
+        link: false
+        copy:
+          destination: executables
+    info:
+      path: App/Info.plist
+      properties:
+        CFBundleDisplayName: $(REFLEX_DISPLAY_NAME)
+        CFBundleName: $(REFLEX_DISPLAY_NAME)
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        LSApplicationCategoryType: public.app-category.productivity
+        LSMinimumSystemVersion: $(MACOSX_DEPLOYMENT_TARGET)
+        # Agent app: no Dock icon, no main menu bar (menu bar extra only).
+        LSUIElement: true
+        NSMicrophoneUsageDescription: Reflex hört zu, während du die Push-to-talk-Taste hältst, und schreibt deine Anweisung lokal auf diesem Mac mit.
+        NSSpeechRecognitionUsageDescription: Reflex nutzt die Spracherkennung von macOS als Ausweichlösung, solange das lokale Sprachmodell noch lädt.
+        NSHumanReadableCopyright: ''
+    entitlements:
+      path: App/Reflex.entitlements
+      properties:
+        # Not sandboxed: controlling other apps through Accessibility is impossible in the sandbox
+        # (HANDOFF §8.2). Hardened runtime is on; it needs the audio-input exception for the mic.
+        com.apple.security.app-sandbox: false
+        com.apple.security.device.audio-input: true
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: $(REFLEX_BUNDLE_ID)
+        PRODUCT_NAME: Reflex
+        GENERATE_INFOPLIST_FILE: NO
+        ENABLE_PREVIEWS: NO
+  # The vendored Atd driver executable (Vendor/AtdDriver/Sources/ReflexDriverCLI), built as a
+  # command-line tool against the AIComputerDriver library product and embedded above.
+  reflex-driver:
+    type: tool
+    platform: macOS
+    sources:
+      - path: Vendor/AtdDriver/Sources/ReflexDriverCLI
+    dependencies:
+      - package: AtdDriver
+        product: AIComputerDriver
+    settings:
+      base:
+        PRODUCT_NAME: reflex-driver
+        # One binary in Debug too (no .debug.dylib stub): the app spawns this file itself.
+        ENABLE_DEBUG_DYLIB: NO
+        SKIP_INSTALL: YES
+        # The helper needs no entitlements (see Atd project.yml).
+        ENTITLEMENTS_REQUIRED: NO
+schemes:
+  Reflex:
+    build:
+      targets:
+        Reflex: all
+    run:
+      config: Debug
+    archive:
+      config: Release
