@@ -37,7 +37,7 @@ enum ClaudePlanSchema {
     ),
     "bundleId": nullable(string("open_app: bundle identifier, e.g. com.apple.Notes.")),
     "appName": nullable(string("open_app: display name when the bundle id is unknown.")),
-    "text": nullable(string("type: the text to insert; \\n starts a new line; may contain {{name}} of a generate step. generate: the instruction for the AI model, e.g. \"Fasse den Artikel in drei Sätzen zusammen\". show: the text to show, usually {{name}}.")),
+    "text": nullable(string("type: the text to insert; a trailing \\n presses Return after it (submits a search or address bar); \\n inside starts a new line; may contain {{name}} of a generate step. generate: the instruction for the AI model, e.g. \"Fasse den Artikel in drei Sätzen zusammen\". show: the text to show, usually {{name}}.")),
     "value": nullable(string("set_value: the new value, may contain {{name}}. generate: a short name for the result, e.g. summary.")),
     "keys": nullable(string("key: chord such as cmd+n, return, cmd+shift+s.")),
     "path": nullable(["type": "array", "items": ["type": "string"], "description": "menu: menu path from the menu bar, e.g. [\"Ablage\", \"Neue Notiz\"], in the app's UI language."]),
@@ -149,7 +149,9 @@ enum ClaudePlanSchema {
     "Obsidian Tab öffnen" means open a new tab in Obsidian, not only bring Obsidian forward. \
     Read past typos in app names.
     - press, type and set_value always need a target. type inserts into the focused or targeted \
-    field; do not click a field just to focus it when type can target it.
+    field; do not click a field just to focus it when type can target it. To submit a search \
+    or address field, end the type text with \\n (one step) instead of a separate key step. \
+    To go to a known address, prefer open_url over typing into the address bar.
     - Write each postcondition as one fact a person can check at a glance, using what is \
     literally shown: the URL in the address bar, the window title, a field's text. One fact, no \
     "and"; no judgments such as "the start page" or "correctly". "Die Adressleiste zeigt orf.at", \

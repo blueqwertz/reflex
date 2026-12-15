@@ -35,7 +35,8 @@ public actor LiveActuator: Actuator {
     let target = DriverTarget(pid: app.pid, windowId: windowId)
     let primitives: [DriverPrimitive]
     do {
-      primitives = try ActionMapper.primitives(for: command.action, target: command.target)
+      let keyEvents = command.action.kind == .type ? await Self.needsKeyEvents(app) : false
+      primitives = try ActionMapper.primitives(for: command.action, target: command.target, keyEvents: keyEvents)
     } catch {
       throw ActuationError.unsupported(String(describing: error))
     }
@@ -79,6 +80,17 @@ public actor LiveActuator: Actuator {
     case .launch(let why): return .driverUnavailable(why)
     case .malformed(let why): return .driverUnavailable("malformed answer: \(why)")
     }
+  }
+
+  /// Chromium browsers and Electron apps accept AX text only on the surface (see ActionMapper).
+  @MainActor
+  static func needsKeyEvents(_ app: AppRef) -> Bool {
+    if let id = app.bundleId, ActionMapper.keyEventBundlePrefixes.contains(where: { id.hasPrefix($0) }) {
+      return true
+    }
+    guard let bundle = NSRunningApplication(processIdentifier: pid_t(app.pid))?.bundleURL else { return false }
+    let electron = bundle.appendingPathComponent("Contents/Frameworks/Electron Framework.framework")
+    return FileManager.default.fileExists(atPath: electron.path)
   }
 
   // MARK: System actions

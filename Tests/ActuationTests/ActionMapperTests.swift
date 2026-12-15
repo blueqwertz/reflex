@@ -29,6 +29,22 @@ private let point = DriverPoint(x: 10, y: 20)
     #expect(try ActionMapper.primitives(for: action, target: .point(point)) == [.pointer(point: point, clickCount: 1), .text(text: "Hallo")])
   }
 
+  /// Logs 2026-12-16: "wetter morgen Wien\n" landed in Chrome's omnibox as text with a newline
+  /// character and Enter never submitted; Google's search field ignored the AX write entirely.
+  @Test func trailingNewlineSubmitsAndChromiumGetsKeyEvents() throws {
+    let element = ResolvedTarget.element(snapshotId: "s1", element: field)
+    let action = Action(kind: .type, text: "wetter morgen Wien\n")
+    #expect(
+      try ActionMapper.primitives(for: action, target: element)
+        == [.axInsertText(element: "s1.e4", text: "wetter morgen Wien", replaceRange: nil), .keys(chord: "return")])
+    #expect(
+      try ActionMapper.primitives(for: action, target: element, keyEvents: true)
+        == [.axFocus(element: "s1.e4"), .text(text: "wetter morgen Wien"), .keys(chord: "return")])
+    #expect(try ActionMapper.primitives(for: Action(kind: .type, text: "\n"), target: .none) == [.keys(chord: "return")])
+    #expect(ActionMapper.splitSubmit("a⏎") == ("a", true))
+    #expect(ActionMapper.splitSubmit("a\nb") == ("a\nb", false))
+  }
+
   @Test func setValueNeedsAnElement() throws {
     #expect(
       try ActionMapper.primitive(for: Action(kind: .setValue, value: "42"), target: .element(snapshotId: "s1", element: field))

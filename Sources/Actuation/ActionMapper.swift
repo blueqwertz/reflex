@@ -41,7 +41,8 @@ public enum ActionMapper {
       }
 
     case .type:
-      guard let text = action.text else { throw Failure.missingField("text") }
+      guard let raw = action.text else { throw Failure.missingField("text") }
+      let text = splitSubmit(raw).text
       switch target {
       case .element(let snapshotId, let element):
         return .axInsertText(element: token(snapshotId: snapshotId, element: element), text: text, replaceRange: nil)
@@ -86,17 +87,56 @@ public enum ActionMapper {
 
   /// All primitives for one action, in order. Pages > 1 repeat the AX scroll; typing at a point
   /// clicks there first so the text lands in that field.
-  public static func primitives(for action: Action, target: ResolvedTarget) throws -> [DriverPrimitive] {
+  ///
+  /// `keyEvents`: the app takes AX text only on the surface (Chromium and Electron: the omnibox
+  /// shows the text but Enter does nothing, web fields ignore the write), so typing focuses the
+  /// element and sends key events instead. A trailing newline in the text means "submit": the
+  /// text is typed without it and Return follows as a key press.
+  public static func primitives(
+    for action: Action, target: ResolvedTarget, keyEvents: Bool = false
+  ) throws -> [DriverPrimitive] {
     let main = try primitive(for: action, target: target)
     switch (action.kind, target) {
     case (.scroll, .element), (.scroll, .none):
       return Array(repeating: main, count: min(max(1, action.amount ?? 1), 10))
-    case (.type, .point(let p)):
-      return [.pointer(point: p, clickCount: 1), main]
+    case (.type, _):
+      let (text, submit) = splitSubmit(action.text ?? "")
+      var steps: [DriverPrimitive]
+      switch target {
+      case .point(let p):
+        steps = [.pointer(point: p, clickCount: 1)] + (text.isEmpty ? [] : [main])
+      case .element(let snapshotId, let element) where keyEvents:
+        steps = [.axFocus(element: token(snapshotId: snapshotId, element: element))]
+          + (text.isEmpty ? [] : [.text(text: text)])
+      default:
+        steps = text.isEmpty ? [] : [main]
+      }
+      if submit { steps.append(.keys(chord: "return")) }
+      return steps
     default:
       return [main]
     }
   }
+
+  /// Text without its trailing line breaks (and the ⏎ some plans write), and whether there were
+  /// any: plans write "query\n" to mean "type and press Return", but AX inserts the newline as a
+  /// character, which submits nothing.
+  public static func splitSubmit(_ raw: String) -> (text: String, submit: Bool) {
+    var text = raw
+    var submit = false
+    while let last = text.last, last == "\n" || last == "\r" || last == "⏎" || last == "\r\n" {
+      text.removeLast()
+      submit = true
+    }
+    return (text, submit)
+  }
+
+  /// Apps whose text fields need key events (see `primitives`): Chromium browsers by bundle id;
+  /// Electron apps are found by their framework in LiveActuator.
+  public static let keyEventBundlePrefixes = [
+    "com.google.Chrome", "org.chromium.", "com.brave.Browser", "com.microsoft.edgemac",
+    "company.thebrowser.", "com.vivaldi.Vivaldi", "com.operasoftware.Opera",
+  ]
 
   /// The event route when the AX route was refused without sending anything: some apps (Chrome
   /// web areas, WhatsApp) take no AX scroll or text insertion. Typing focuses the element (or
@@ -105,11 +145,17 @@ public enum ActionMapper {
   public static func fallback(for action: Action, target: ResolvedTarget, windowFrame: CGRect?) -> [DriverPrimitive]? {
     switch (action.kind, target) {
     case (.type, .element(let snapshotId, let element)):
-      guard let text = action.text else { return nil }
-      if let center = target.centerPoint {
-        return [.pointer(point: center, clickCount: 1), .text(text: text)]
-      }
-      return [.axFocus(element: token(snapshotId: snapshotId, element: element)), .text(text: text)]
+      guard let raw = action.text else { return nil }
+      let (text, submit) = splitSubmit(raw)
+      var steps: [DriverPrimitive] =
+        if let center = target.centerPoint {
+          [.pointer(point: center, clickCount: 1)]
+        } else {
+          [.axFocus(element: token(snapshotId: snapshotId, element: element))]
+        }
+      if !text.isEmpty { steps.append(.text(text: text)) }
+      if submit { steps.append(.keys(chord: "return")) }
+      return steps
     case (.scroll, .element), (.scroll, .none):
       let point =
         target.centerPoint
