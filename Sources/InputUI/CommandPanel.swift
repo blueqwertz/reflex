@@ -40,7 +40,7 @@ public final class CommandPanelModel {
     status = nil
   }
 
-  func submit() {
+  public func submit() {
     let request = (text + (provisional.isEmpty ? "" : " " + provisional))
       .trimmingCharacters(in: .whitespacesAndNewlines)
     guard !request.isEmpty else { return }

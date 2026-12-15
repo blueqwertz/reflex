@@ -240,3 +240,17 @@ private func partials(_ events: [LiveTranscriptEvent]) -> [String] {
     #expect(await vad.isSpeech([Float](repeating: 0.004, count: 480)) == false)
   }
 }
+
+@Suite struct SpeechRouterTests {
+  @Test func finalPassesGoToTheCommitModel() async throws {
+    let fast = FakeSpeech { _, _ in Transcript(text: "schnell") }
+    let accurate = FakeSpeech { _, _ in Transcript(text: "genau") }
+    let router = SpeechRouter(partial: fast, commit: accurate)
+    let p = try await router.transcribe([0], options: TranscriptionOptions(language: "de", mode: .clean, purpose: .partial))
+    let f = try await router.transcribe([0], options: TranscriptionOptions(language: "de", mode: .clean, purpose: .final))
+    #expect(p.text == "schnell")
+    #expect(f.text == "genau")
+    let single = SpeechRouter(partial: fast, commit: nil)
+    #expect(try await single.transcribe([0], options: TranscriptionOptions(language: nil, mode: .clean)).text == "schnell")
+  }
+}
