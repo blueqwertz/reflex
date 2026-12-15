@@ -103,6 +103,29 @@ import Testing
     #expect(result.outcome == .succeeded)
   }
 
+  /// Out of repairs: the user is asked; "Aufhören" ends the task as failed, "Weiter" goes on.
+  @Test func outOfRepairsAsksToContinue() async throws {
+    func run(confirm: Bool) async -> (TaskResult, [String]) {
+      let decision = ScriptedDecision()
+      await decision.set(post: [(0.1, 0.0, "escalate"), (0.1, 0.0, "escalate"), (0.95, 0.0, "done")])
+      let step = Step(id: "m", intent: "Menü", action: Action(kind: .menu, path: ["Ablage", "Neu"]), postcondition: "Neu offen.")
+      var settings = ReflexSettings()
+      settings.maxRepairsPerTask = 1
+      let reasoning = FakeReasoning(patches: [
+        PlanPatch(decision: .patch, fromStepId: "s1", steps: [step]),
+        PlanPatch(decision: .patch, fromStepId: "m", steps: [Step(id: "m2", intent: "Menü", action: step.action, postcondition: "Neu offen.")]),
+      ])
+      let h = Harness(decision: decision, reasoning: reasoning, presenter: RecordingPresenter(confirm: confirm), settings: settings)
+      let result = await h.orchestrator.run(plan: Plan(goal: "g", steps: [pressNewNote()]), request: "Neu")
+      return (result, await h.presenter.prompts)
+    }
+    let (stopped, prompts) = await run(confirm: false)
+    #expect(stopped.outcome != .succeeded)
+    #expect(prompts.contains { $0.contains("Weiter versuchen?") })
+    let (continued, _) = await run(confirm: true)
+    #expect(continued.outcome == .succeeded)
+  }
+
   @Test func secondRepairUsesTheDifficultModel() async throws {
     let decision = ScriptedDecision()
     await decision.set(post: [(0.1, 0.0, "escalate"), (0.1, 0.0, "escalate"), (0.95, 0.0, "done")])

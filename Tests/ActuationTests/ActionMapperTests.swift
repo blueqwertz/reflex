@@ -1,3 +1,4 @@
+import Foundation
 import AIComputerDriverKit
 import Testing
 
@@ -60,5 +61,21 @@ private let point = DriverPoint(x: 10, y: 20)
     #expect(ActionMapper.normalizeChord("⌘⇧N") == "cmd+shift+n")
     #expect(ActionMapper.normalizeChord(" Cmd + Return ") == "cmd+return")
     #expect(ActionMapper.normalizeChord("escape") == "escape")
+  }
+
+  /// AX refused (WhatsApp text, Chrome scroll): the event route clicks and types, or scrolls by
+  /// wheel at the element or the window's center.
+  @Test func fallbackUsesEvents() throws {
+    let box = DriverElement(index: 9, role: "AXTextArea", frame: DriverRect(x: 100, y: 500, width: 200, height: 40))
+    let typed = ActionMapper.fallback(
+      for: Action(kind: .type, text: "Hi"), target: .element(snapshotId: "s", element: box), windowFrame: nil)
+    #expect(typed == [.pointer(point: DriverPoint(x: 200, y: 520), clickCount: 1), .text(text: "Hi")])
+    let noFrame = ActionMapper.fallback(
+      for: Action(kind: .type, text: "Hi"), target: .element(snapshotId: "s", element: field), windowFrame: nil)
+    #expect(noFrame == [.axFocus(element: "s.e4"), .text(text: "Hi")])
+    let scrolled = ActionMapper.fallback(
+      for: Action(kind: .scroll, direction: .down), target: .none, windowFrame: CGRect(x: 0, y: 0, width: 800, height: 600))
+    #expect(scrolled == [.scroll(point: DriverPoint(x: 400, y: 300), deltaX: 0, deltaY: -10)])
+    #expect(ActionMapper.fallback(for: Action(kind: .press), target: .none, windowFrame: nil) == nil)
   }
 }

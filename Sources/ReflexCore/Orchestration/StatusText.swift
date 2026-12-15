@@ -17,6 +17,10 @@ public struct StatusText: Sendable {
   public var waiting: String { t("Warte", "Waiting") }
   public var confirm: String { t("Bestätigung nötig", "Needs confirmation") }
   public var done: String { t("Fertig", "Done") }
+  public var stuck: String { t("Komme nicht weiter", "Stuck") }
+  public func continuePrompt(_ reason: String) -> String {
+    t("Komme nicht weiter (\(reason)). Weiter versuchen?", "Stuck (\(reason)). Keep trying?")
+  }
   public var remembered: String { t("Gemerkt für nächstes Mal", "Noted for next time") }
   public var stopped: String { t("Gestoppt", "Stopped") }
   public var declined: String { t("Abgebrochen", "Cancelled") }

@@ -242,6 +242,8 @@ public actor Orchestrator {
     var plan = initial
     var index = 0
     var repairs = 0
+    /// Repairs allowed before the user is asked whether to keep trying; each "yes" adds a round.
+    var repairBudget = settings.maxRepairsPerTask
     var executed = 0
     var completed: [String] = []
     do {
@@ -271,8 +273,17 @@ public actor Orchestrator {
           guard let reasoning = repairs == 0 ? deps.reasoning : (deps.difficultReasoning ?? deps.reasoning) else {
             return await finish(.failed(text.failure(reason)), started: started, plan: plan)
           }
-          guard repairs < settings.maxRepairsPerTask else {
-            return await finish(.failed("\(text.failure(reason)) (\(repairs) repairs)"), started: started, plan: plan)
+          if repairs >= repairBudget {
+            // Out of repairs: the user decides instead of an error ("Weiter versuchen?").
+            let reasonText = text.failure(reason)
+            await deps.presenter.update(AgentStatus(phase: .confirming, activity: text.stuck, target: reasonText))
+            guard await deps.presenter.offerToContinue(text.continuePrompt(reasonText)) else {
+              return await finish(.failed("\(reasonText) (\(repairs) repairs)"), started: started, plan: plan)
+            }
+            try Task.checkCancellation()
+            logger.notice("user: keep trying after \(repairs) repairs")
+            await logEntry(.reasoning, reason: "continue", detail: "after \(repairs) repairs")
+            repairBudget += settings.maxRepairsPerTask
           }
           repairs += 1
           await deps.presenter.update(AgentStatus(phase: .repairing, activity: text.rethinking, target: step.intent, mind: .system2))

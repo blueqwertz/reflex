@@ -209,4 +209,10 @@ public protocol AgentPresenter: Sendable {
   /// the target window (CGWindowID): the cursor stacks just above it, so it stays visible on a
   /// background app's window without floating over the windows in front of it.
   func pointAt(_ point: DriverPoint, click: Bool, windowId: Int?) async
+  /// The repairs are used up: ask whether to keep trying ("Weiter versuchen" / "Aufhören").
+  func offerToContinue(_ message: String) async -> Bool
+}
+
+extension AgentPresenter {
+  public func offerToContinue(_ message: String) async -> Bool { await confirm(message) }
 }

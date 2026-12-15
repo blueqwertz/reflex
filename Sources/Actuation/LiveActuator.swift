@@ -28,7 +28,8 @@ public actor LiveActuator: Actuator {
 
   private func perform(_ command: ActionCommand) async throws -> ActionReport {
     guard let app = command.app else { throw ActuationError.unsupported("no target app") }
-    let windowId = command.windowId ?? WindowLocator.mainWindow(pid: app.pid)?.windowId
+    let window = command.windowId == nil ? WindowLocator.mainWindow(pid: app.pid) : nil
+    let windowId = command.windowId ?? window?.windowId
     guard let windowId else { throw ActuationError.refused(code: "targetGone", message: "no window", mayHaveDispatched: false) }
     let target = DriverTarget(pid: app.pid, windowId: windowId)
     let primitives: [DriverPrimitive]
@@ -37,6 +38,20 @@ public actor LiveActuator: Actuator {
     } catch {
       throw ActuationError.unsupported(String(describing: error))
     }
+    do {
+      return try await run(primitives, target: target, app: app)
+    } catch let error as ActuationError {
+      // The AX route was refused before anything was sent: try the event route once.
+      guard case .refused(_, _, false) = error else { throw error }
+      let windowFrame = WindowLocator.windows(pid: app.pid).first { $0.windowId == windowId }?.bounds ?? window?.bounds
+      guard let fallback = ActionMapper.fallback(for: command.action, target: command.target, windowFrame: windowFrame)
+      else { throw error }
+      log.notice("AX route refused (\(error.description)); trying events")
+      return try await run(fallback, target: target, app: app)
+    }
+  }
+
+  private func run(_ primitives: [DriverPrimitive], target: DriverTarget, app: AppRef) async throws -> ActionReport {
     var route = "none"
     var dispatched = false
     for (i, primitive) in primitives.enumerated() {

@@ -42,9 +42,18 @@ public final class OverlayPresenter: AgentPresenter {
     show(status)
   }
 
+  public func offerToContinue(_ message: String) async -> Bool {
+    await ask(message, labels: pillModel.german ? ("Weiter versuchen", "Aufhören") : ("Keep trying", "Stop"))
+  }
+
   public func confirm(_ prompt: String) async -> Bool {
+    await ask(prompt, labels: nil)
+  }
+
+  private func ask(_ prompt: String, labels: (yes: String, no: String)?) async -> Bool {
     answerConfirm(false)  // never two at once
     guard !halted else { return false }
+    pillModel.confirmLabels = labels
     pillModel.confirmPrompt = prompt
     present()
     return await withCheckedContinuation { continuation in
@@ -121,6 +130,7 @@ public final class OverlayPresenter: AgentPresenter {
     guard let continuation = pendingConfirm else { return }
     pendingConfirm = nil
     pillModel.confirmPrompt = nil
+    pillModel.confirmLabels = nil
     continuation.resume(returning: ok)
   }
 

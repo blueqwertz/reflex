@@ -15,6 +15,8 @@ public final class StatusPillModel {
   private var thinkingPhase: AgentPhase?
   /// Set while a risky step waits for the user: "Senden an Anna?"
   public var confirmPrompt: String?
+  /// Button titles for the prompt; nil = Bestätigen / Abbrechen.
+  public var confirmLabels: (yes: String, no: String)?
   public var showMindBadge = true
   public var german = true
 
@@ -154,10 +156,10 @@ struct StatusPillView: View {
       }
 
       if model.confirmPrompt != nil {
-        Button(model.german ? "Bestätigen" : "Confirm") { model.onConfirm(true) }
+        Button(model.confirmLabels?.yes ?? (model.german ? "Bestätigen" : "Confirm")) { model.onConfirm(true) }
           .buttonStyle(PillButtonStyle(prominent: true))
           .transition(.blurReplace)
-        Button(model.german ? "Abbrechen" : "Cancel") { model.onConfirm(false) }
+        Button(model.confirmLabels?.no ?? (model.german ? "Abbrechen" : "Cancel")) { model.onConfirm(false) }
           .buttonStyle(PillButtonStyle(prominent: false))
           .transition(.blurReplace)
       } else if !model.dot.fadesOut && model.dot != .error {

@@ -98,6 +98,29 @@ public enum ActionMapper {
     }
   }
 
+  /// The event route when the AX route was refused without sending anything: some apps (Chrome
+  /// web areas, WhatsApp) take no AX scroll or text insertion. Typing focuses the element (or
+  /// clicks it) and sends key events; scrolling sends wheel events at the element or the window's
+  /// center. Nil when there is no other route.
+  public static func fallback(for action: Action, target: ResolvedTarget, windowFrame: CGRect?) -> [DriverPrimitive]? {
+    switch (action.kind, target) {
+    case (.type, .element(let snapshotId, let element)):
+      guard let text = action.text else { return nil }
+      if let center = target.centerPoint {
+        return [.pointer(point: center, clickCount: 1), .text(text: text)]
+      }
+      return [.axFocus(element: token(snapshotId: snapshotId, element: element)), .text(text: text)]
+    case (.scroll, .element), (.scroll, .none):
+      let point =
+        target.centerPoint
+        ?? windowFrame.map { DriverPoint(x: $0.midX, y: $0.midY) }
+      guard let point else { return nil }
+      return [try? primitive(for: action, target: .point(point))].compactMap { $0 }
+    default:
+      return nil
+    }
+  }
+
   static func scrollKind(_ direction: ScrollDirection) -> DriverScrollKind {
     switch direction {
     case .down: .pageDown
