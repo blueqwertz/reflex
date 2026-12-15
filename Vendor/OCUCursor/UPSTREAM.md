@@ -42,6 +42,9 @@ Every change carries `// REFLEX PATCH: <reason>` in the source.
    (`.floating`) and is ordered with `orderFrontRegardless()`. Upstream used `.normal` and
    `orderFront(nil)`, which leaves the cursor behind the frontmost app when the host is an agent
    app that never becomes active (found in Mac test 2.9).
+7. `SoftwareCursorGlyphRenderer.swift`, `pointerPath`: Chaikin smoothing of the pixel-row contour
+   (the reference PNG is not shipped, so this fallback glyph is what users see), and
+   `SoftwareCursorView` sets `contentsScale` from the window's backing scale (Mac test 2.9).
 
 The now unused upstream helpers `visualCursorEnabled(environment:)`,
 `visualCursorBurstFloor(environment:)` and `visualCursorObservationFileURL(environment:)`
@@ -59,6 +62,6 @@ stay in place so the diff against upstream stays small.
 
 ## Updating
 
-Copy the four files again from a newer commit, re-apply patches 1–3 and 6 (search for the
+Copy the four files again from a newer commit, re-apply patches 1–3, 6 and 7 (search for the
 environment variable names), re-extract the two helper files from the line ranges above,
 and update the commit here.

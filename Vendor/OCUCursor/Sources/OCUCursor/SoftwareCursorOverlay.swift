@@ -1059,6 +1059,15 @@ private final class SoftwareCursorView: NSView {
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
         wantsLayer = true
+        // REFLEX PATCH: redraw on resize and render at the screen's backing scale (Retina).
+        layerContentsRedrawPolicy = .onSetNeedsDisplay
+    }
+
+    // REFLEX PATCH: keep the layer at the window's backing scale so the vector glyph is sharp.
+    override func viewDidChangeBackingProperties() {
+        super.viewDidChangeBackingProperties()
+        layer?.contentsScale = window?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 2
+        needsDisplay = true
     }
 
     @available(*, unavailable)

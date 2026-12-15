@@ -260,13 +260,31 @@ enum SoftwareCursorGlyphRenderer {
         let leftBoundary = contourRows.map { mappedPoint(x: $0.minX, y: $0.y) }
         let rightBoundary = contourRows.reversed().map { mappedPoint(x: $0.maxX, y: $0.y) }
 
+        // REFLEX PATCH: the contour is traced from pixel rows, so joining it with straight lines
+        // draws a staircase (visible notches at Retina scale). Smooth the closed outline with
+        // three rounds of Chaikin corner cutting before building the path.
+        var outline = leftBoundary + rightBoundary
+        for _ in 0..<3 { outline = chaikin(outline) }
         let path = NSBezierPath()
-        path.move(to: leftBoundary[0])
-        leftBoundary.dropFirst().forEach { path.line(to: $0) }
-        rightBoundary.forEach { path.line(to: $0) }
+        path.move(to: outline[0])
+        outline.dropFirst().forEach { path.line(to: $0) }
         path.close()
         path.lineJoinStyle = .round
         return path
+    }
+
+    // REFLEX PATCH: one round of Chaikin smoothing on a closed polygon.
+    private static func chaikin(_ points: [CGPoint]) -> [CGPoint] {
+        guard points.count > 2 else { return points }
+        var result: [CGPoint] = []
+        result.reserveCapacity(points.count * 2)
+        for i in points.indices {
+            let a = points[i]
+            let b = points[(i + 1) % points.count]
+            result.append(CGPoint(x: 0.75 * a.x + 0.25 * b.x, y: 0.75 * a.y + 0.25 * b.y))
+            result.append(CGPoint(x: 0.25 * a.x + 0.75 * b.x, y: 0.25 * a.y + 0.75 * b.y))
+        }
+        return result
     }
 }
 
