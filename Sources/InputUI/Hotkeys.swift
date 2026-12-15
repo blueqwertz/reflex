@@ -1,5 +1,5 @@
 import AppKit
-import KeyboardShortcuts
+@preconcurrency import KeyboardShortcuts
 
 extension KeyboardShortcuts.Name {
   /// Opens the command panel. Default ⌥Space (§7).
@@ -18,10 +18,12 @@ public final class HotkeyController {
   }
 
   public func disable() {
-    KeyboardShortcuts.disable(.openCommandPanel, .killSwitch)
+    KeyboardShortcuts.disable(.openCommandPanel)
+    KeyboardShortcuts.disable(.killSwitch)
   }
 
   public func enable() {
-    KeyboardShortcuts.enable(.openCommandPanel, .killSwitch)
+    KeyboardShortcuts.enable(.openCommandPanel)
+    KeyboardShortcuts.enable(.killSwitch)
   }
 }

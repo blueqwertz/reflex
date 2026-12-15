@@ -1,6 +1,6 @@
 import AppKit
 import InputUI
-import KeyboardShortcuts
+@preconcurrency import KeyboardShortcuts
 import Observation
 import ReflexCore
 import SwiftUI
