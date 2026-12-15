@@ -92,8 +92,28 @@ public final class CommandPanel: NSPanel {
         y: frame.minY + frame.height * 0.62)
       setFrameOrigin(origin)
     }
-    model.focusToken += 1
     makeKeyAndOrderFront(nil)
+    // Focus only once the panel is key: SwiftUI drops a focus change on a window that is not key
+    // yet, so the field stayed unfocused when the panel opened from the hot key. Bump the SwiftUI
+    // focus on the next turn and, as a fallback, make the underlying text field first responder.
+    DispatchQueue.main.async { [weak self] in
+      guard let self, self.isVisible else { return }
+      self.model.focusToken += 1
+      if let input = Self.firstTextInput(in: self.contentView), self.firstResponder !== input {
+        self.makeFirstResponder(input)
+      }
+    }
+  }
+
+  /// The editable text view (vertical TextField) or text field behind the SwiftUI input.
+  private static func firstTextInput(in view: NSView?) -> NSView? {
+    guard let view else { return nil }
+    if let text = view as? NSTextView, text.isEditable { return text }
+    if let field = view as? NSTextField, field.isEditable { return field }
+    for sub in view.subviews {
+      if let found = firstTextInput(in: sub) { return found }
+    }
+    return nil
   }
 
   public func dismiss() {
@@ -115,11 +135,20 @@ struct CommandPanelView: View {
         .foregroundStyle(model.isListening ? Color.orange : Color.secondary)
         .symbolEffect(.variableColor.iterative, isActive: model.isListening)
       ZStack(alignment: .leading) {
-        TextField("Was soll ich tun?", text: $model.text)
+        // axis: .vertical keeps the field backed by a text view focused or not. The single-line
+        // field swaps its cell for a field editor on focus, which shifted the text a few points.
+        TextField("Was soll ich tun?", text: $model.text, axis: .vertical)
           .textFieldStyle(.plain)
           .font(.system(size: 20))
+          .lineLimit(1)
           .focused($focused)
           .onSubmit { model.submit() }
+          .onChange(of: model.text) { _, text in
+            // Return may arrive as a newline in a vertical field: treat it as submit.
+            guard text.contains("\n") else { return }
+            model.text = text.replacingOccurrences(of: "\n", with: "")
+            model.submit()
+          }
         if !model.provisional.isEmpty {
           // The provisional tail, drawn after the committed text in a lighter tone.
           (Text(model.text.isEmpty ? "" : model.text + " ").foregroundColor(.clear)
