@@ -490,7 +490,10 @@ enum SoftwareCursorOverlay {
             isWindowPresent(targetWindow.windowID) ? targetWindow : nil
         }
 
-        let desiredLevel = NSWindow.Level(rawValue: effectiveTargetWindow?.layer ?? 0)
+        // REFLEX PATCH: without a target window, float above other apps. Reflex is an agent app
+        // that is never active, so a normal-level panel ordered with orderFront(nil) stays
+        // behind the frontmost app's windows and the cursor is invisible.
+        let desiredLevel = effectiveTargetWindow.map { NSWindow.Level(rawValue: $0.layer) } ?? .floating
         if panel.level != desiredLevel {
             panel.level = desiredLevel
         }
@@ -504,7 +507,8 @@ enum SoftwareCursorOverlay {
             if let effectiveTargetWindow {
                 panel.order(.above, relativeTo: Int(effectiveTargetWindow.windowID))
             } else {
-                panel.orderFront(nil)
+                // REFLEX PATCH: orderFrontRegardless, see desiredLevel above.
+                panel.orderFrontRegardless()
             }
             activeTargetWindow = effectiveTargetWindow
         }

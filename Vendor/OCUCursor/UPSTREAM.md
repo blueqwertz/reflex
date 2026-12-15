@@ -15,7 +15,7 @@ All upstream paths are under `packages/OpenComputerUseKit/Sources/OpenComputerUs
 
 | Here | Upstream |
 |---|---|
-| `SoftwareCursorOverlay.swift` | `SoftwareCursorOverlay.swift` (3 patches, below) |
+| `SoftwareCursorOverlay.swift` | `SoftwareCursorOverlay.swift` (4 patches, below) |
 | `CursorMotionModel.swift` | `CursorMotionModel.swift` (unchanged) |
 | `SoftwareCursorGlyphRenderer.swift` | `SoftwareCursorGlyphRenderer.swift` (unchanged) |
 | `CursorWindowAnchor.swift` | `CursorWindowAnchor.swift` (unchanged) |
@@ -38,6 +38,10 @@ Every change carries `// REFLEX PATCH: <reason>` in the source.
    `OPEN_COMPUTER_USE_VISUAL_CURSOR_OBSERVATION_FILE`.
 4. `MouseButtonKind.swift`, `VisualCursorTarget.swift`: extracts, marked in their headers.
 5. `ReflexCursorAPI.swift`: new file.
+6. `SoftwareCursorOverlay.swift`, `configureOrdering`: without a target window the panel floats
+   (`.floating`) and is ordered with `orderFrontRegardless()`. Upstream used `.normal` and
+   `orderFront(nil)`, which leaves the cursor behind the frontmost app when the host is an agent
+   app that never becomes active (found in Mac test 2.9).
 
 The now unused upstream helpers `visualCursorEnabled(environment:)`,
 `visualCursorBurstFloor(environment:)` and `visualCursorObservationFileURL(environment:)`
@@ -55,6 +59,6 @@ stay in place so the diff against upstream stays small.
 
 ## Updating
 
-Copy the four files again from a newer commit, re-apply patches 1–3 (search for the
+Copy the four files again from a newer commit, re-apply patches 1–3 and 6 (search for the
 environment variable names), re-extract the two helper files from the line ranges above,
 and update the commit here.
