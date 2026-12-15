@@ -71,7 +71,11 @@ struct SettingsView: View {
     Form {
       modelPicker("Sprache", role: "speech", path: \.speech, template: ReflexSettings.defaultSpeech)
       modelPicker("System 1 (Entscheidung)", role: "decision", path: \.decision, template: ReflexSettings.defaultDecision)
-      modelPicker("System 2 (Planen)", role: "reasoning", path: \.reasoning, template: ReflexSettings.defaultReasoning)
+      plannerPicker
+      modelPicker("System 2 (Planen, Reparieren)", role: "reasoning", path: \.reasoning, template: ReflexSettings.defaultReasoning)
+      TextField("Modell-ID schneller Planer (frei)", text: Binding(
+        get: { model.settings.planner?.modelId ?? "" },
+        set: { if !$0.isEmpty { model.settings.planner?.modelId = $0 } }))
       TextField("Modell-ID System 2 (frei)", text: $model.settings.reasoning.modelId)
       TextField("Modell-ID System 1 (frei)", text: $model.settings.decision.modelId)
       Picker("Sprache der Eingabe", selection: $model.settings.speechLanguage) {
@@ -87,6 +91,28 @@ struct SettingsView: View {
       Toggle("Zeigen, welches System gerade arbeitet", isOn: $model.settings.showMindBadge)
     }
     .formStyle(.grouped)
+  }
+
+  /// The fast planner is optional ("Aus": System 2 plans every task).
+  private var plannerPicker: some View {
+    let current = model.settings.planner
+    let choices = model.settings.choices(for: "planner", current: current)
+    return Picker(
+      "Schneller Planer",
+      selection: Binding(
+        get: { current.map(ModelChoice.init) },
+        set: { choice in
+          guard let choice else {
+            model.settings.planner = nil
+            return
+          }
+          let base = model.settings.planner ?? ReflexSettings.defaultPlanner
+          model.settings.planner = base.switching(to: choice, template: ReflexSettings.plannerTemplates[choice.provider])
+        })
+    ) {
+      Text("Aus (System 2 plant)").tag(ModelChoice?.none)
+      ForEach(choices, id: \.self) { Text($0.description).tag(ModelChoice?.some($0)) }
+    }
   }
 
   private func modelPicker(
@@ -149,6 +175,8 @@ struct SettingsView: View {
   private var privacyTab: some View {
     Form {
       Toggle("Bildschirmfotos an die Modelle senden", isOn: $model.settings.sendScreenshots)
+      Toggle("Bildschirmfoto auch beim ersten Plan (langsamer)", isOn: $model.settings.planScreenshot)
+      Toggle("Gelungene Pläne wiederverwenden (gleicher Befehl, gleiche App)", isOn: $model.settings.planCache)
       Toggle("Bildschirmfotos im Protokoll speichern (für Replay)", isOn: $model.settings.logImages)
       Section("Gesperrte Apps (nie etwas senden)") {
         ForEach(model.settings.blockedApps, id: \.self) { id in

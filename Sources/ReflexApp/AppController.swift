@@ -29,6 +29,10 @@ final class AppController {
   var voice: VoiceInput?
   /// Driver, perception and actuation, created on the first task (`AppController+Task.swift`).
   var pipeline: Pipeline?
+  /// Built when the panel opens, so the plan call finds warm connections and a captured context.
+  var prepared: (orchestrator: Orchestrator, at: Date)?
+  /// Plans that ran through, reused for the same request in the same app (Phase 7).
+  let planCache = PlanCache(url: PlanCache.defaultURL)
   let windows = WindowRegistry()
 
   init() {
@@ -66,6 +70,7 @@ final class AppController {
       panel.dismiss()
     } else {
       panel.present()
+      prepareTask()
     }
   }
 
@@ -96,7 +101,10 @@ final class AppController {
 
   private func pushToTalkPressed() {
     guard currentTask == nil else { return }
-    if !panel.isVisible { panel.present() }
+    if !panel.isVisible {
+      panel.present()
+      prepareTask()
+    }
     voice?.begin()
   }
 
@@ -186,7 +194,10 @@ final class MenuTarget: NSObject {
   unowned let controller: AppController
   init(controller: AppController) { self.controller = controller }
 
-  @objc func openPanel() { controller.panel.present() }
+  @objc func openPanel() {
+    controller.panel.present()
+    controller.prepareTask()
+  }
   @objc func stop() { controller.stopTask(reason: "menu") }
   @objc func openSettings() { controller.showSettings() }
   @objc func openHistory() { controller.showHistory() }

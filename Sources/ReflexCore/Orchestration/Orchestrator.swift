@@ -40,12 +40,17 @@ public actor Orchestrator {
     public var candidates: any CandidateBuilding
     public var actuator: any Actuator
     public var decision: any DecisionModel
+    /// Fast model for the first plan (Phase 7). Nil plans with `reasoning`.
+    public var planner: (any ReasoningModel)?
     /// Nil runs handwritten plans only; escalations then end the task (Phase 4 without System 2).
+    /// Also plans risky requests and takes over when the planner fails.
     public var reasoning: (any ReasoningModel)?
     /// Used for repairs after the first one failed (HANDOFF §11: Opus for hard repairs).
     public var difficultReasoning: (any ReasoningModel)?
     public var presenter: any AgentPresenter
     public var log: DecisionLog?
+    /// Plans that ran through, reused for the same request in the same app (Phase 7).
+    public var planCache: PlanCache?
     /// Our own process id: its windows and elements are never candidates (§8.3).
     public var ownPid: Int?
 
@@ -53,8 +58,11 @@ public actor Orchestrator {
       perceiver: any Perceiver, candidates: any CandidateBuilding, actuator: any Actuator,
       decision: any DecisionModel, reasoning: (any ReasoningModel)? = nil,
       difficultReasoning: (any ReasoningModel)? = nil, presenter: any AgentPresenter,
-      log: DecisionLog? = nil, ownPid: Int? = nil
+      log: DecisionLog? = nil, ownPid: Int? = nil, planner: (any ReasoningModel)? = nil,
+      planCache: PlanCache? = nil
     ) {
+      self.planner = planner
+      self.planCache = planCache
       self.perceiver = perceiver
       self.candidates = candidates
       self.actuator = actuator
@@ -80,6 +88,11 @@ public actor Orchestrator {
   private var stats = TaskStats()
   private var currentApp: AppRef?
   private var lastDecisionSummary: [String] = []
+  /// Context captured when the panel opened (Phase 7), used if still fresh and the same app is
+  /// in front.
+  private var prefetched: (context: ReasoningContext, at: ContinuousClock.Instant, pid: Int?)?
+  static let prefetchMaxAge: Duration = .seconds(10)
+  private var prefetchTask: Task<Void, Never>?
 
   public init(
     dependencies: Dependencies, settings: ReflexSettings,
@@ -95,27 +108,97 @@ public actor Orchestrator {
 
   // MARK: - Entry points
 
-  /// Plans with System 2, then executes.
+  /// Plans (cached plan, fast planner, or System 2), then executes.
   public func run(request: String) async -> TaskResult {
     begin(request)
     let started = ContinuousClock.now
-    guard let reasoning = deps.reasoning else {
-      return await finish(.failed("no reasoning model configured"), started: started, plan: nil)
-    }
     do {
       await deps.presenter.update(AgentStatus(phase: .planning, activity: text.planning, mind: .system2))
-      let context = try await reasoningContext(includeScreenshot: true)
-      let plan = try await timedReasoning(phase: "plan", model: reasoning) {
-        try await reasoning.plan(request: request, context: context)
+      let front = await deps.perceiver.frontmostApp()
+      let key = PlanCache.Key(request: request, bundleId: front?.bundleId)
+      if settings.planCache, let cache = deps.planCache, let cached = await cache.plan(for: key) {
+        logger.notice("plan from cache (\(cached.steps.count) steps)")
+        await logEntry(.reasoning, reason: "plan-cache", detail: cached.goal)
+        let result = await execute(plan: cached, request: request, started: started)
+        if case .failed = result.outcome { await cache.remove(key) }
+        return result
       }
+      guard deps.reasoning != nil || deps.planner != nil else {
+        return await finish(.failed("no reasoning model configured"), started: started, plan: nil)
+      }
+      let context = try await planningContext(front: front)
+      let plan = try await makePlan(request: request, context: context)
       try plan.validate()
-      return await execute(plan: plan, request: request, started: started)
+      let result = await execute(plan: plan, request: request, started: started)
+      if settings.planCache, result.outcome == .succeeded, result.stats.escalations.isEmpty {
+        await deps.planCache?.store(plan, for: key)
+      }
+      return result
     } catch is CancellationError {
       return await finish(.stopped, started: started, plan: nil)
     } catch {
       return await finish(.failed("planning: \(error)"), started: started, plan: nil)
     }
   }
+
+  /// Called when the panel opens: warms the model connections and captures the planning context
+  /// while the user is still speaking or typing. `run` waits for a capture still in progress.
+  public func prefetch() {
+    let planner = deps.planner
+    let reasoning = deps.reasoning
+    Task.detached {
+      async let a: Void = planner?.warmUp() ?? ()
+      async let b: Void = reasoning?.warmUp() ?? ()
+      _ = await (a, b)
+    }
+    prefetchTask = Task { await self.capturePrefetch() }
+  }
+
+  private func capturePrefetch() async {
+    let front = await deps.perceiver.frontmostApp()
+    if let context = try? await reasoningContext(includeScreenshot: settings.planScreenshot) {
+      prefetched = (context, ContinuousClock.now, front?.pid)
+    }
+  }
+
+  private func planningContext(front: AppRef?) async throws -> ReasoningContext {
+    if let task = prefetchTask { await task.value }
+    prefetchTask = nil
+    defer { prefetched = nil }
+    if let p = prefetched, ContinuousClock.now - p.at < Self.prefetchMaxAge, p.pid == front?.pid {
+      var context = p.context
+      context.now = Date()
+      logger.info("planning context from prefetch")
+      return context
+    }
+    return try await reasoningContext(includeScreenshot: settings.planScreenshot)
+  }
+
+  /// The fast planner first; System 2 for risky requests, risky plans and when the planner fails.
+  private func makePlan(request: String, context: ReasoningContext) async throws -> Plan {
+    if let planner = deps.planner, !(RiskyRequest.matches(request) && deps.reasoning != nil) {
+      do {
+        let plan = try await timedReasoning(phase: "plan", model: planner) {
+          try await planner.plan(request: request, context: context)
+        }
+        try plan.validate()
+        guard plan.steps.contains(where: { $0.risk == .irreversible }), deps.reasoning != nil else { return plan }
+        logger.notice("fast plan has an irreversible step; System 2 plans it")
+      } catch is CancellationError {
+        throw CancellationError()
+      } catch {
+        guard deps.reasoning != nil else { throw error }
+        logger.notice("planner failed, System 2 plans: \(String(describing: error))")
+        await logEntry(.reasoning, reason: "planner-fallback", detail: String(describing: error))
+      }
+    }
+    guard let reasoning = deps.reasoning else { throw OrchestratorError.noReasoning }
+    return try await timedReasoning(phase: "plan", model: reasoning) {
+      try await reasoning.plan(request: request, context: context)
+    }
+  }
+
+  enum OrchestratorError: Error { case noReasoning }
 
   /// Executes a given (e.g. handwritten) plan. System 2 is only used for escalations, if present.
   public func run(plan: Plan, request: String) async -> TaskResult {

@@ -15,7 +15,7 @@ final class OnboardingWindowController {
 
   /// Required permissions granted and both keys stored.
   var isComplete: Bool {
-    Permission.allRequiredGranted && SecretKey.allCases.allSatisfy { secrets.secret($0) != nil }
+    Permission.allRequiredGranted && SecretKey.required.allSatisfy { secrets.secret($0) != nil }
   }
 
   func show() {

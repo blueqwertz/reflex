@@ -42,6 +42,9 @@ enum ModelFactory {
   static func reasoning(_ model: ModelSettings, secrets: any SecretStore) throws -> any ReasoningModel {
     switch model.provider {
     case "anthropic": return try ClaudeReasoningModel(settings: model, apiKey: secrets.secret(.anthropic))
+    case "cerebras", "groq", "openrouter", "openai-compatible":
+      return try ChatCompletionsReasoningModel(
+        settings: model, apiKey: secrets.secret(ChatCompletionsReasoningModel.secretKey(for: model)))
     default: throw Failure.unknownProvider(role: "reasoning", provider: model.provider)
     }
   }

@@ -5,13 +5,23 @@ import Foundation
 public enum SecretKey: String, Sendable, CaseIterable {
   case anthropic = "ANTHROPIC_API_KEY"
   case typesafe = "TYPESAFE_API_KEY"
+  /// Fast planner (Phase 7). Optional: without it the planner falls back to Claude.
+  case cerebras = "CEREBRAS_API_KEY"
+  /// Fast planner via OpenRouter (Phase 7, default). Optional like Cerebras.
+  case openrouter = "OPENROUTER_API_KEY"
 
   public var displayName: String {
     switch self {
     case .anthropic: "Anthropic (Claude)"
     case .typesafe: "TypeSafe (Jev)"
+    case .cerebras: "Cerebras (schneller Planer, optional)"
+    case .openrouter: "OpenRouter (schneller Planer, optional)"
     }
   }
+
+  /// Keys the onboarding insists on.
+  public var isRequired: Bool { self != .cerebras && self != .openrouter }
+  public static var required: [SecretKey] { allCases.filter(\.isRequired) }
 }
 
 /// API keys live in the Keychain only (§8.9). Never log a value.

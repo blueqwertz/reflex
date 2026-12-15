@@ -149,4 +149,10 @@ public protocol ReasoningModel: Sendable {
   var descriptor: ModelDescriptor { get }
   func plan(request: String, context: ReasoningContext) async throws -> Plan
   func repair(_ request: RepairRequest) async throws -> PlanPatch
+  /// Opens the connection ahead of the first call (panel opened, Phase 7). Best effort.
+  func warmUp() async
+}
+
+extension ReasoningModel {
+  public func warmUp() async {}
 }

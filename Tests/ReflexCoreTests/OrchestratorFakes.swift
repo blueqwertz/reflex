@@ -195,7 +195,7 @@ struct Harness {
     decision: ScriptedDecision = ScriptedDecision(), reasoning: FakeReasoning? = nil,
     difficultReasoning: FakeReasoning? = nil,
     presenter: RecordingPresenter = RecordingPresenter(), settings: ReflexSettings = ReflexSettings(),
-    log: DecisionLog? = nil
+    log: DecisionLog? = nil, planner: FakeReasoning? = nil, planCache: PlanCache? = nil
   ) {
     self.perceiver = perceiver
     self.actuator = actuator
@@ -206,7 +206,7 @@ struct Harness {
       dependencies: Orchestrator.Dependencies(
         perceiver: perceiver, candidates: SimpleCandidates(), actuator: actuator, decision: decision,
         reasoning: reasoning, difficultReasoning: difficultReasoning, presenter: presenter, log: log,
-        ownPid: 1),
+        ownPid: 1, planner: planner, planCache: planCache),
       settings: settings, sleep: { _ in })
   }
 }

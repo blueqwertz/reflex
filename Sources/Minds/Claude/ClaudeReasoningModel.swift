@@ -86,6 +86,12 @@ public struct ClaudeReasoningModel: ReasoningModel {
     }
   }
 
+  /// A bare HEAD to the endpoint: the answer (401/405) does not matter, the TLS connection stays
+  /// in URLSession's pool for the plan call.
+  public func warmUp() async {
+    _ = try? await transport.send(HTTPRequest(url: endpoint, method: "HEAD", timeout: 5))
+  }
+
   // MARK: The tool loop
 
   private func callTool<T: Sendable>(
@@ -208,13 +214,14 @@ public struct ClaudeReasoningModel: ReasoningModel {
     }
   }
 
-  struct Usage: Equatable {
-    var input = 0
-    var cacheRead = 0
-    var cacheWrite = 0
-    var output = 0
+  /// Token usage of one response, as the Messages API reports it.
+  public struct Usage: Equatable, Sendable {
+    public var input = 0
+    public var cacheRead = 0
+    public var cacheWrite = 0
+    public var output = 0
 
-    init(input: Int = 0, cacheRead: Int = 0, cacheWrite: Int = 0, output: Int = 0) {
+    public init(input: Int = 0, cacheRead: Int = 0, cacheWrite: Int = 0, output: Int = 0) {
       self.input = input
       self.cacheRead = cacheRead
       self.cacheWrite = cacheWrite
@@ -228,6 +235,18 @@ public struct ClaudeReasoningModel: ReasoningModel {
         input: n("input_tokens"), cacheRead: n("cache_read_input_tokens"),
         cacheWrite: n("cache_creation_input_tokens"), output: n("output_tokens"))
     }
+
+    public static func += (lhs: inout Usage, rhs: Usage) {
+      lhs.input += rhs.input
+      lhs.cacheRead += rhs.cacheRead
+      lhs.cacheWrite += rhs.cacheWrite
+      lhs.output += rhs.output
+    }
+  }
+
+  /// The usage in a Messages API response body, if any (for meters and benches).
+  public static func usage(in body: Data) -> Usage? {
+    (try? decodeReply(body))?.usage
   }
 
   static func decodeReply(_ body: Data) throws -> Reply {

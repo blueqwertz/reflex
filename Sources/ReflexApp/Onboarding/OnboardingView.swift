@@ -59,7 +59,7 @@ final class OnboardingModel {
 
   var canFinish: Bool {
     Permission.allCases.allSatisfy { !$0.isRequired || granted[$0] == true }
-      && SecretKey.allCases.allSatisfy { keyPresent[$0] == true }
+      && SecretKey.required.allSatisfy { keyPresent[$0] == true }
   }
 }
 

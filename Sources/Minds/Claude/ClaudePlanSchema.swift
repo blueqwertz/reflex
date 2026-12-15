@@ -121,7 +121,12 @@ enum ClaudePlanSchema {
 
   // MARK: Prompts
 
-  static let system = """
+  static let system = rules + "\n- Answer only by calling the tool you are given."
+
+  /// For providers that answer with a JSON object under a response schema.
+  static let jsonSystem = rules + "\n- Answer only with the JSON object the response schema describes."
+
+  static let rules = """
     You plan actions for Reflex, an assistant that operates the user's Mac through the \
     accessibility API. A fast vision model carries out each step: it picks the target element \
     from a list of on-screen elements using your target description and checks your pre- and \
@@ -141,8 +146,8 @@ enum ClaudePlanSchema {
     - Mark every step that sends, deletes, pays, publishes or submits as irreversible.
     - Keep plans short. Do not invent facts the user did not give; leave a step out rather than \
     guess its content.
-    - Write intent, goal, question and reason in the user's language.
-    - Answer only by calling the tool you are given.
+    - Write intent, goal, question and reason in the user's language. Keep intents and \
+    conditions short.
     """
 
   static func contextLines(_ context: ReasoningContext, maxElements: Int = 120) -> [String] {
@@ -163,12 +168,12 @@ enum ClaudePlanSchema {
     return lines
   }
 
-  static func planPrompt(request: String, context: ReasoningContext) -> String {
-    (["User request: \(request)", ""] + contextLines(context) + ["", "Call \(planTool) with the plan."])
+  static func planPrompt(request: String, context: ReasoningContext, closing: String? = nil) -> String {
+    (["User request: \(request)", ""] + contextLines(context) + ["", closing ?? "Call \(planTool) with the plan."])
       .joined(separator: "\n")
   }
 
-  static func repairPrompt(_ r: RepairRequest) -> String {
+  static func repairPrompt(_ r: RepairRequest, closing: String? = nil) -> String {
     let encoder = JSONEncoder()
     encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
     let planJSON = (try? encoder.encode(r.plan)).map { String(decoding: $0, as: UTF8.self) } ?? "{}"
@@ -185,7 +190,7 @@ enum ClaudePlanSchema {
     }
     lines.append("")
     lines += contextLines(r.context)
-    lines += ["", "Call \(repairTool). Patch from the current step unless an earlier step must be redone."]
+    lines += ["", closing ?? "Call \(repairTool). Patch from the current step unless an earlier step must be redone."]
     return lines.joined(separator: "\n")
   }
 }

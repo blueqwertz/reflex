@@ -27,6 +27,18 @@ extension AppController {
     }
   }
 
+  /// Panel opened: build the orchestrator now and let it warm up (Phase 7).
+  func prepareTask() {
+    guard currentTask == nil else { return }
+    do {
+      let orchestrator = try makeOrchestrator()
+      prepared = (orchestrator, Date())
+      Task { await orchestrator.prefetch() }
+    } catch {
+      log.notice("prepare failed: \(String(describing: error))")
+    }
+  }
+
   func shutdownPipeline() {
     guard let driver = pipeline?.driver else { return }
     pipeline = nil
@@ -39,7 +51,12 @@ extension AppController {
     guard currentTask == nil else { return }
     let orchestrator: Orchestrator
     do {
-      orchestrator = try makeOrchestrator()
+      if let p = prepared, Date().timeIntervalSince(p.at) < 60 {
+        orchestrator = p.orchestrator
+      } else {
+        orchestrator = try makeOrchestrator()
+      }
+      prepared = nil
     } catch {
       log.error("task setup failed: \(String(describing: error))")
       presenter.show(AgentStatus(phase: .failed, activity: "Einrichtung unvollständig", target: "\(error)"))
@@ -74,11 +91,21 @@ extension AppController {
     let difficult: (any ReasoningModel)? = settings.reasoningDifficult.flatMap {
       try? ModelFactory.reasoning($0, secrets: secrets)
     }
+    // The fast planner is optional: without its key, System 2 plans.
+    var planner: (any ReasoningModel)?
+    if let model = settings.planner {
+      do {
+        planner = try ModelFactory.reasoning(model, secrets: secrets)
+      } catch {
+        log.notice("fast planner unavailable, System 2 plans: \(String(describing: error))")
+      }
+    }
     return Orchestrator(
       dependencies: Orchestrator.Dependencies(
         perceiver: pipeline.perceiver, candidates: CandidateBuilder(), actuator: pipeline.actuator,
         decision: decision, reasoning: reasoning, difficultReasoning: difficult, presenter: presenter,
-        log: pipeline.log, ownPid: Int(ProcessInfo.processInfo.processIdentifier)),
+        log: pipeline.log, ownPid: Int(ProcessInfo.processInfo.processIdentifier), planner: planner,
+        planCache: planCache),
       settings: settings)
   }
 
