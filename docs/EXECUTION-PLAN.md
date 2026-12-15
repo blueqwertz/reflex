@@ -38,8 +38,9 @@
 - [x] (42df74a) **2.5 `[vps]` Onboarding.** Fenster, das Bedienungshilfen, Bildschirmaufnahme und Mikrofon prüft und die passenden Einstellungsseiten öffnet (Vorlagen: OCU `PermissionOnboardingApp.swift`, Atd `PermissionGuide/`).
 - [x] (840888b) **2.6 `[vps]` Eingabe-Panel + Hotkeys.** `NSPanel` (nicht aktivierend, alle Spaces, über Vollbild), ⌥Space über KeyboardShortcuts, Kill-Switch ⌃⌥⎋, rechte ⌥ halten per `flagsChanged`-Monitor.
 - [x] (aa65a31) **2.7 `[vps]` Status-Pille.** SwiftUI in eigenem `NSPanel` oben mittig: Statuspunkt (Farben laut §7), Text „Tätigkeit · Ziel“, Stop-Button, Bestätigen/Abbrechen-Zustand. Eigene Fenster für Screenshots markieren (Ausschluss in §8.3).
-- [ ] **2.8 `[mac]` Bauen + Rechte prüfen.** `xcodegen && xcodebuild`, App starten, Onboarding durchklicken, neu bauen, prüfen, dass die Rechte bleiben.
+- [x] (6db09fd, cc38526, b7da415) **2.8 `[mac]` Bauen + Rechte prüfen.** `xcodegen && xcodebuild`, App starten, Onboarding durchklicken, neu bauen, prüfen, dass die Rechte bleiben.
   - **Abnahme M0:** App ohne Dock-Icon, Berechtigungen überleben einen Rebuild.
+  - Ergebnis: `scripts/build-app.sh` mit Apple-Development-Identität (Team QT5FADU87P). Drei Build-Fehler, die nur macOS zeigt, behoben (`Observation`→`AppObservation`, KeyboardShortcuts 1.10.0 nicht Sendable/kein variadisches enable, `FluidAudio.WordTiming`). Kein Dock-Icon, Onboarding mit drei Rechten und zwei Schlüsseln bestätigt; nach Rebuild mit neuem cdhash (3241…→81c8…) blieben alle Rechte. Live-Checks: `reflex-smoke jev` ok (jev-1.14.0, 299 ms), `reflex-smoke claude` ok (claude-sonnet-5-5, 4,0 s, 3-Schritt-Plan).
 - [ ] **2.9 `[mensch]` Sichtprüfung M1.** Hotkey öffnet Panel; Debug-Menü „Cursor-Demo“ fliegt zu einer Koordinate; Pille zeigt Demo-Zustände; Stop und ⌃⌥⎋ brechen ab.
 
 ## Phase 3: Sprache (Teil von M1)
