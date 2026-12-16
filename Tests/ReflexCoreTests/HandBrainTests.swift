@@ -28,7 +28,7 @@ struct HandBrainTests {
     #expect(await h.actuator.commands.first?.action.appName == "Rechner")
   }
 
-  @Test func uncertainDifficultyGetsOnePlanAndExecutesSubgoalsInOrder() async {
+  @Test func hardTaskGetsOnePlanAndExecutesSubgoalsInOrder() async {
     let first = Step(id: "first", intent: "Neue Notiz öffnen", action: Action(kind: .delegate),
       postcondition: "Neue Notiz ist sichtbar.")
     let second = Step(id: "second", intent: "Zum Ende scrollen", action: Action(kind: .delegate),
@@ -36,7 +36,7 @@ struct HandBrainTests {
     let brain = FakeReasoning(plan: Plan(goal: "Notiz vorbereiten", steps: [first, second]))
     let h = Harness(decision: ScriptedDecision(supportsImages: true), reasoning: brain)
     await h.decision.set(hand: [choice("a4"), choice("a4"), choice("a1")],
-      difficulty: .score(score: 0.57, confidence: 0.37, probabilities: [0: 0.48, 1: 0.47, 2: 0.05]))
+      difficulty: .score(score: 1.8, confidence: 0.8, probabilities: [0: 0.05, 1: 0.1, 2: 0.85]))
     let result = await h.orchestrator.run(request: "Notiz vorbereiten und zum Ende scrollen")
     #expect(result.outcome == .succeeded)
     #expect(result.stats.stepsDone == 2)

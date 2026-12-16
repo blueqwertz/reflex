@@ -91,6 +91,8 @@ actor ScriptedDecision: DecisionModel {
   var box: Answer?
   var readCalendar = 0.0
   var handAnswers: [Answer] = []
+  /// "Whole objective reached?" answers for step-by-step turns; the last one repeats.
+  var reachedAnswers: [Double] = [0.95]
   var difficulty: Answer = .score(score: 0.06, confidence: 0.95, probabilities: [0: 0.94, 1: 0.06])
   var post: [(postcondition: Double, anomaly: Double, next: String)] = [(0.95, 0.02, "done")]
   private(set) var requests: [DecisionRequest] = []
@@ -116,6 +118,7 @@ actor ScriptedDecision: DecisionModel {
     if let difficulty { self.difficulty = difficulty }
   }
   func set(readCalendar: Double) { self.readCalendar = readCalendar }
+  func set(reached: [Double]) { reachedAnswers = reached }
   func set(postDelay: Duration) { self.postDelay = postDelay }
   func set(post: [(Double, Double, String)]) { self.post = post.map { ($0.0, $0.1, $0.2) } }
 
@@ -125,6 +128,10 @@ actor ScriptedDecision: DecisionModel {
     let ids = Set(request.questions.map(\.id))
     if ids.contains(HandRouting.choiceID), !handAnswers.isEmpty { answers[HandRouting.choiceID] = handAnswers.removeFirst() }
     if ids.contains(HandRouting.difficultyID) { answers[HandRouting.difficultyID] = difficulty }
+    if ids.contains(HandRouting.reachedID) {
+      let value = reachedAnswers.count > 1 ? reachedAnswers.removeFirst() : (reachedAnswers.first ?? 0.95)
+      answers[HandRouting.reachedID] = .yesNo(probability: value)
+    }
     if ids.contains(CalendarRead.questionID) { answers[CalendarRead.questionID] = .yesNo(probability: readCalendar) }
     if ids.contains(StateComposer.QuestionID.grounding) {
       answers[StateComposer.QuestionID.grounding] = groundings.isEmpty ? grounding : groundings.removeFirst()

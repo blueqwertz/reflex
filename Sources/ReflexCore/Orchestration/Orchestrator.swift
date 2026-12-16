@@ -116,6 +116,8 @@ public actor Orchestrator {
   private var isLastStep = false
   /// Jev's probability for `needs_plan` in the last hand routing.
   private var lastHandDefer: Double?
+  /// What Jev already did for the current request before handing it to System 2.
+  private var handProgress: [String] = []
   /// The last escalation came from an uncertain action choice, not from a failed action.
   private var choiceEscalation = false
   /// Commands a terminal step may run before it gives up.
@@ -164,29 +166,31 @@ public actor Orchestrator {
         if case .failed = result.outcome { await cache.remove(key) }
         return result
       }
-      let objective = Step(id: "hand", intent: request, action: Action(kind: .delegate),
-        postcondition: "The requested result is visible: \(request)")
-      if !RiskyRequest.matches(request) {
-        do {
-          if let action = try await chooseHandAction(objective, initial: true) {
-            return await execute(plan: Plan(goal: request, steps: [action]), request: request, started: started)
-          }
-          await logEntry(.escalation, stepId: objective.id, reason: "needs-plan")
-        } catch {
-          try Task.checkCancellation()
-          await logEntry(.escalation, stepId: objective.id, reason: "hand-routing-error", detail: String(describing: error))
-        }
+      handProgress = []
+      if !RiskyRequest.matches(request), let result = try await runHandLoop(request, started: started) {
+        return result
       }
       await deps.presenter.update(AgentStatus(phase: .planning, activity: text.planning, mind: .system2))
       guard deps.reasoning != nil || deps.planner != nil else {
         return await finish(.failed("no reasoning model configured"), started: started, plan: nil)
       }
-      let context = try await planningContext(front: front)
+      var context: ReasoningContext
+      if handProgress.isEmpty {
+        context = try await planningContext(front: front)
+      } else {
+        // Jev already acted: plan from the screen as it is now, only the rest of the request.
+        prefetchTask?.cancel()
+        prefetchTask = nil
+        prefetched = nil
+        context = try await reasoningContext(includeScreenshot: settings.planScreenshot)
+        context.earlier.append("Already done for this request (do not repeat; plan only what is left): "
+          + handProgress.joined(separator: "; "))
+      }
       let plan = try await makePlan(request: request, context: context)
       try plan.validate()
       noteRequests = (plan.remember ?? []).filter { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
       let result = await execute(plan: plan, request: request, started: started)
-      if settings.planCache, result.outcome == .succeeded, result.stats.escalations.isEmpty {
+      if settings.planCache, handProgress.isEmpty, result.outcome == .succeeded, result.stats.escalations.isEmpty {
         await deps.planCache?.store(plan, for: key)
       }
       return result
@@ -449,9 +453,23 @@ public actor Orchestrator {
   }
 
   private func chooseHandAction(_ step: Step, initial: Bool) async throws -> Step? {
+    try await pickHandAction(step, initial: initial).step
+  }
+
+  struct HandPick {
+    var step: Step?
+    /// Probability that the whole objective is already reached (loop turns after the first).
+    var reached: Double?
+    var ratedHard = false
+    /// What the window showed when Jev chose: the same view and choice again is a loop.
+    var view = ""
+  }
+
+  private func pickHandAction(_ step: Step, initial: Bool, loop: Bool = false, progress: [String] = []) async throws
+    -> HandPick {
     let capabilities = deps.decision.capabilities
     lastHandDefer = nil
-    guard capabilities.supports(.choice([])) else { return nil }
+    guard capabilities.supports(.choice([])) else { return HandPick() }
     await deps.presenter.update(AgentStatus(phase: .checking, activity: text.looking, target: step.intent, mind: .system1))
     var observation: AppObservation?
     if let app = await activeApp(), app.pid != deps.ownPid {
@@ -466,14 +484,101 @@ public actor Orchestrator {
         limit: min(settings.maxCandidates, max(0, (capabilities.maxChoiceOptions - 10) / 2)))
     }
     let routing = HandRouting(step: step, observation: observation, candidates: candidates,
-      apps: await deps.perceiver.runningAppNames(), earlier: earlier, capabilities: capabilities, initial: initial)
-    guard !routing.actions.isEmpty else { return nil }
-    let result = try await decide(routing.request, step: step, phase: initial ? "route" : "delegate")
+      apps: await deps.perceiver.runningAppNames(), earlier: earlier, capabilities: capabilities, initial: initial,
+      loop: loop, progress: progress, canGenerate: deps.reasoning != nil || deps.planner != nil)
+    guard !routing.actions.isEmpty else { return HandPick() }
+    let result = try await decide(routing.request, step: step, phase: loop ? (initial ? "route" : "hand") : "delegate")
     try Task.checkCancellation()
     lastHandDefer = routing.deferProbability(result)
     let selected = routing.selected(result, policy: policy)
-    if initial, selected != nil { currentApp = observation?.app }
-    return selected
+    if loop, selected != nil, let app = observation?.app { currentApp = app }
+    let view = [observation?.app.bundleId ?? "", observation?.windowTitle ?? ""]
+      + (candidates?.candidates.map(\.label) ?? [])
+    return HandPick(step: selected, reached: routing.reached(result), ratedHard: routing.ratedHard(result),
+      view: view.joined(separator: "\u{1f}"))
+  }
+
+  /// System 1 first: Jev works on the request one action at a time, each checked like a plan
+  /// step, and is asked on every turn whether the request is done. It hands over to System 2
+  /// (returns nil, with `handProgress` for the plan) when it rates the task hard at the start,
+  /// is not sure about the next action, repeats an action on an unchanged screen (a loop), or a
+  /// step escalates. A step may be text the reasoning model writes, typed by Jev.
+  private func runHandLoop(_ request: String, started: ContinuousClock.Instant) async throws -> TaskResult? {
+    let objective = Step(id: "hand", intent: request, action: Action(kind: .delegate),
+      postcondition: "The requested result is visible: \(request)")
+    var seen = Set<String>()
+    var turn = 0
+    isLastStep = true
+    if currentApp == nil { currentApp = await deps.perceiver.frontmostApp() }
+    while true {
+      try Task.checkCancellation()
+      guard turn < settings.maxStepsPerTask else {
+        await logEntry(.escalation, stepId: objective.id, reason: "hand-step-limit")
+        return nil
+      }
+      let pick: HandPick
+      do {
+        pick = try await pickHandAction(objective, initial: turn == 0, loop: true, progress: handProgress)
+      } catch {
+        try Task.checkCancellation()
+        await logEntry(.escalation, stepId: objective.id, reason: "hand-routing-error", detail: String(describing: error))
+        return nil
+      }
+      if !handProgress.isEmpty, let reached = pick.reached, reached >= policy.thresholds.postcondition {
+        return await finish(.succeeded, started: started, plan: nil)
+      }
+      guard var action = pick.step else {
+        let reason = turn == 0 || pick.ratedHard ? "needs-plan" : "hand-unsure"
+        await logEntry(.escalation, stepId: objective.id, reason: reason,
+          detail: lastHandDefer.map { String(format: "needs_plan %.2f", $0) })
+        return nil
+      }
+      let key = pick.view + "\u{1e}" + HandRouting.describe(action)
+      guard seen.insert(key).inserted else {
+        await logEntry(.escalation, stepId: objective.id, reason: "hand-loop",
+          detail: "same action on an unchanged screen: \(HandRouting.describe(action))")
+        return nil
+      }
+      turn += 1
+      action.id = "h\(turn)"
+      let result: StepResult
+      do {
+        if action.action.kind == .type, action.action.text == "{{\(HandRouting.generatedName)}}" {
+          let field = action.target?.description ?? "the field"
+          let write = Step(id: "h\(turn)w", intent: "Text für \(field) schreiben",
+            action: Action(kind: .generate,
+              text: "Write exactly the text to type into \(field) for this request: \(request)",
+              value: HandRouting.generatedName),
+            postcondition: "")
+          if case .failed(let why) = try await runGenerateStep(write) {
+            return await finish(.failed(why), started: started, plan: nil)
+          }
+          action = try fillingGenerated(action)
+        }
+        result = try await runStep(action, successor: nil)
+      } catch {
+        try Task.checkCancellation()
+        lastDecisionSummary.append(String(describing: error))
+        await logEntry(.escalation, stepId: action.id, reason: "hand-step-error", detail: String(describing: error))
+        handProgress.append("\(action.intent): outcome unknown")
+        return nil
+      }
+      switch result {
+      case .done, .doneWithSuccessor:
+        stats.stepsDone += 1
+        handProgress.append("\(action.intent): done")
+      case .declined:
+        return await finish(.declined(stepId: action.id), started: started, plan: nil)
+      case .failed(let why):
+        return await finish(.failed(why), started: started, plan: nil)
+      case .escalate(let reason):
+        stats.escalations.append(reason.rawValue)
+        await logEntry(.escalation, stepId: action.id, reason: reason.rawValue,
+          detail: lastDecisionSummary.joined(separator: " | "))
+        handProgress.append("\(action.intent): not confirmed (\(reason.rawValue))")
+        return nil
+      }
+    }
   }
 
   /// A planned wait is a guess at a loading time. Jev checks the wait's postcondition at once and
