@@ -118,10 +118,6 @@ public actor Orchestrator {
   private var lastHandDefer: Double?
   /// The last escalation came from an uncertain action choice, not from a failed action.
   private var choiceEscalation = false
-  /// The last post-check ended with System 1 seeing the step done and nothing loading.
-  private var lastCheckSettled = false
-  /// `lastCheckSettled` of the step before the current one.
-  private var previousStepSettled = false
   /// Commands a terminal step may run before it gives up.
   static let terminalTurns = 12
   /// Context captured when the panel opened (Phase 7), used if still fresh and the same app is
@@ -329,8 +325,6 @@ public actor Orchestrator {
           ? try? fillingGenerated(plan.steps[index + 1]) : nil
         let result: StepResult
         choiceEscalation = false
-        previousStepSettled = lastCheckSettled
-        lastCheckSettled = false
         let verifyingSpeculation = dispatchedSuccessor == step.id
         dispatchedSuccessor = nil
         do {
@@ -482,6 +476,33 @@ public actor Orchestrator {
     return selected
   }
 
+  /// A planned wait is a guess at a loading time. Jev checks the wait's postcondition at once and
+  /// then with backoff while the app loads: met and settled ends the wait early, and the budget is
+  /// the planned time or `maxWaitSeconds`, whichever is longer. An unmet wait ends like before
+  /// (the next step checks its own precondition); an anomaly still escalates. Without a usable
+  /// postcondition the wait stays a fixed sleep.
+  private func runWaitStep(_ step: Step) async throws -> StepResult {
+    let planned = Duration.seconds(step.action.seconds ?? 1)
+    let condition = step.postcondition.trimmingCharacters(in: .whitespacesAndNewlines)
+    let capabilities = deps.decision.capabilities
+    guard condition.count >= 3, capabilities.supports(.yesNo()), capabilities.supports(.choice([])) else {
+      await deps.presenter.update(AgentStatus(phase: .acting, activity: text.waiting, target: step.intent, mind: .system1))
+      try await tracedWait(planned, stepId: step.id, reason: "planned")
+      return .done
+    }
+    let configured = Duration.seconds(settings.maxWaitSeconds.isFinite ? min(120, max(0, settings.maxWaitSeconds)) : 10)
+    switch try await postCheck(step, attempt: 1, retryable: false, budget: max(planned, configured), keepLooking: true) {
+    case .done, .retry, .wait:
+      return .done
+    case .escalate(.postconditionFailed), .escalate(.loadingTimedOut), .escalate(.decisionRequested):
+      await logEntry(.postCheck, stepId: step.id, reason: "wait-expired",
+        detail: "Wait budget ended before the postcondition was seen; continuing")
+      return .done
+    case .escalate(let reason):
+      return .escalate(reason)
+    }
+  }
+
   /// `needs_plan` probability from which an unsure delegated step goes to System 2 directly.
   static let handDeferForPlan = 0.5
 
@@ -520,16 +541,7 @@ public actor Orchestrator {
       choiceEscalation = true
       return .escalate(.decisionRequested)
     case .wait:
-      // Plans add fixed waits for loading. When the previous step's check already saw the
-      // screen settled, the wait only costs time; the next step's checks still wait for loading.
-      if previousStepSettled {
-        await logEntry(.wait, stepId: step.id, reason: "planned-skipped",
-          detail: "previous step already settled (\(step.action.seconds ?? 1) s planned)")
-        return .done
-      }
-      await deps.presenter.update(AgentStatus(phase: .acting, activity: text.waiting, target: step.intent, mind: .system1))
-      try await tracedWait(.seconds(step.action.seconds ?? 1), stepId: step.id, reason: "planned")
-      return .done
+      return try await runWaitStep(step)
     case .openApp, .openURL:
       return try await runSystemStep(step)
     case .generate:
@@ -1039,9 +1051,13 @@ public actor Orchestrator {
   }
 
   /// Polls after an action until the step is judged done, to be retried, or escalated.
-  private func postCheck(_ step: Step, attempt: Int, retryable: Bool = true, target: ResolvedTarget = .none) async throws -> EscalationPolicy.PostAction {
+  /// `budget` replaces `maxWaitSeconds`; `keepLooking` polls an unmet result until the budget ends.
+  private func postCheck(
+    _ step: Step, attempt: Int, retryable: Bool = true, target: ResolvedTarget = .none,
+    budget: Duration? = nil, keepLooking: Bool = false
+  ) async throws -> EscalationPolicy.PostAction {
     var uncertainWaits = 0
-    let maxWait = Duration.seconds(settings.maxWaitSeconds.isFinite ? min(120, max(0, settings.maxWaitSeconds)) : 10)
+    let maxWait = budget ?? Duration.seconds(settings.maxWaitSeconds.isFinite ? min(120, max(0, settings.maxWaitSeconds)) : 10)
     let loadingDeadline = ContinuousClock.now.advanced(by: maxWait)
     var delay = Duration.seconds(settings.settleDelay.isFinite ? min(1, max(0.05, settings.settleDelay)) : 0.15)
     var totalDelay: Duration = .zero
@@ -1101,7 +1117,8 @@ public actor Orchestrator {
         attempt: attempt, waits: uncertainWaits, retryable: isRetryable, nextDoneProbability: doneProbability,
         intent: r2[StateComposer.QuestionID.intent]?.yesProbability,
         settles: step.action.kind != .scroll,
-        maxAttempts: step.action.kind == .scroll ? max(policy.thresholds.maxAttempts, 5) : nil)
+        maxAttempts: step.action.kind == .scroll ? max(policy.thresholds.maxAttempts, 5) : nil,
+        keepLooking: keepLooking)
       let unmet = verdict == .retry || verdict == .escalate(.postconditionFailed)
       let loading = nextChoice == "wait" || (unmet && stillChanging && step.action.kind != .scroll)
       // The result is visible but System 1 sees the app still loading: the next step would act
@@ -1122,7 +1139,6 @@ public actor Orchestrator {
       }
       await logEntry(.postCheck, stepId: step.id, reason: loading ? "loading" : nil,
         detail: String(describing: finalVerdict))
-      lastCheckSettled = finalVerdict == .done && nextChoice == "done" && !stillChanging
       guard finalVerdict == .wait else { return finalVerdict }
       if loading {
         await deps.presenter.update(AgentStatus(phase: .checking, activity: text.waiting,

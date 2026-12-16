@@ -129,18 +129,38 @@ struct LoadingAndRoutingTests {
     #expect(await presenter.prompts.isEmpty)
   }
 
-  @Test func plannedWaitIsSkippedWhenThePreviousStepSettled() async throws {
+  @Test(arguments: [false, true])
+  func plannedWaitEndsAsSoonAsJevSeesItsResult(loading: Bool) async throws {
+    let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let log = DecisionLog(directory: directory)
+    let h = Harness(settings: ReflexSettings(settleDelay: 0.05), log: log)
+    await h.decision.set(post: loading
+      ? [(0.95, 0.02, "done"), (0.2, 0.02, "wait"), (0.95, 0.02, "done")]
+      : [(0.95, 0.02, "done")])
+    let wait = Step(id: "w", intent: "Warten, bis die Liste geladen ist", action: Action(kind: .wait, seconds: 3),
+      postcondition: "Die Liste ist sichtbar.")
+    let result = await h.orchestrator.run(plan: Plan(goal: "g", steps: [pressNewNote(), wait]), request: "r")
+    await log.close()
+    #expect(result.outcome == .succeeded)
+    #expect(result.stats.escalations.isEmpty)
+    let all = try events(directory)
+    #expect(!all.contains { $0.kind == .wait && $0.reason == "planned" })
+    #expect(all.filter { $0.kind == .decision && $0.phase == "post" && $0.stepId == "w" }.count == (loading ? 2 : 1))
+    #expect(all.filter { $0.kind == .wait && $0.reason == "loading" && $0.stepId == "w" }.count == (loading ? 1 : 0))
+  }
+
+  @Test func plannedWaitWithoutAResultToCheckStaysFixed() async throws {
     let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
     defer { try? FileManager.default.removeItem(at: directory) }
     let log = DecisionLog(directory: directory)
     let h = Harness(log: log)
-    let wait = Step(id: "w", intent: "Warten", action: Action(kind: .wait, seconds: 3), postcondition: "Geladen.")
-    let result = await h.orchestrator.run(plan: Plan(goal: "g", steps: [pressNewNote(), wait]), request: "r")
+    let wait = Step(id: "w", intent: "Warten", action: Action(kind: .wait, seconds: 2), postcondition: "-")
+    let result = await h.orchestrator.run(plan: Plan(goal: "g", steps: [wait]), request: "r")
     await log.close()
     #expect(result.outcome == .succeeded)
     let all = try events(directory)
-    #expect(all.contains { $0.kind == .wait && $0.reason == "planned-skipped" })
-    #expect(!all.contains { $0.kind == .wait && $0.reason == "planned" })
+    #expect(all.contains { $0.kind == .wait && $0.reason == "planned" && $0.trace?.waitSeconds == 2 })
   }
 
   @Test(arguments: [true, false])

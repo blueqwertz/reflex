@@ -33,7 +33,7 @@ enum ClaudePlanSchema {
   static let action: JSONValue = object([
     "kind": enumeration(
       ActionKind.allCases.map(\.rawValue),
-      "open_app: launch/activate an app. press: click the target element. type: insert text into the target. set_value: replace the target's value. key: a keyboard chord. scroll: scroll the window. menu: choose a menu bar item. open_url: open a URL. wait: wait for the UI. generate: let an AI model write text from what is on screen now (summarize, translate, draft a reply, extract); the result is used by later steps as {{value}}. show: show text to the user in Reflex's status pill, for answers they want to read. terminal: reach a goal with shell commands (files and folders). delegate: let System 1 choose a local click, scroll, or literal insertion."
+      "open_app: launch/activate an app. press: click the target element. type: insert text into the target. set_value: replace the target's value. key: a keyboard chord. scroll: scroll the window. menu: choose a menu bar item. open_url: open a URL. wait: wait until the UI shows the step's postcondition (checked repeatedly, ends early once it is visible and nothing loads). generate: let an AI model write text from what is on screen now (summarize, translate, draft a reply, extract); the result is used by later steps as {{value}}. show: show text to the user in Reflex's status pill, for answers they want to read. terminal: reach a goal with shell commands (files and folders). delegate: let System 1 choose a local click, scroll, or literal insertion."
     ),
     "bundleId": nullable(string("open_app: bundle identifier, e.g. com.apple.Notes.")),
     "appName": nullable(string("open_app: display name when the bundle id is unknown.")),
@@ -44,7 +44,7 @@ enum ClaudePlanSchema {
     "direction": nullable(enumeration(["up", "down", "left", "right"], "scroll: direction, default down.")),
     "amount": nullable(["type": "integer", "description": "scroll: pages, default 1."]),
     "url": nullable(string("open_url: absolute URL.")),
-    "seconds": nullable(["type": "number", "description": "wait: seconds, 0 to 60, default 1."]),
+    "seconds": nullable(["type": "number", "description": "wait: longest expected wait in seconds, 0 to 60, default 1."]),
   ])
 
   static let target: JSONValue = object([
