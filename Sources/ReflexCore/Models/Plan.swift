@@ -107,6 +107,9 @@ public enum ActionKind: String, Codable, Sendable, Equatable, CaseIterable {
 
 public enum ScrollDirection: String, Codable, Sendable, Equatable {
   case up, down, left, right
+  /// Internal only (not offered to the models): scroll the target element into view
+  /// (`AXScrollToVisible`) before acting on it.
+  case intoView = "into_view"
 }
 
 /// One action. A flat record (kind + the fields that kind needs), which is also the shape the

@@ -86,6 +86,7 @@ public enum ActionMapper {
           case .up: (0, lines)
           case .left: (lines, 0)
           case .right: (-lines, 0)
+          case .intoView: (0, 0)
           }
         return .scroll(point: point, deltaX: dx, deltaY: dy)
       case .none:
@@ -196,6 +197,7 @@ public enum ActionMapper {
     case .up: .pageUp
     case .left: .pageLeft
     case .right: .pageRight
+    case .intoView: .toVisible
     }
   }
 

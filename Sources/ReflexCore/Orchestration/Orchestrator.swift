@@ -118,6 +118,10 @@ public actor Orchestrator {
   private var lastHandDefer: Double?
   /// The last escalation came from an uncertain action choice, not from a failed action.
   private var choiceEscalation = false
+  /// The last post-check ended with System 1 seeing the step done and nothing loading.
+  private var lastCheckSettled = false
+  /// `lastCheckSettled` of the step before the current one.
+  private var previousStepSettled = false
   /// Commands a terminal step may run before it gives up.
   static let terminalTurns = 12
   /// Context captured when the panel opened (Phase 7), used if still fresh and the same app is
@@ -325,6 +329,8 @@ public actor Orchestrator {
           ? try? fillingGenerated(plan.steps[index + 1]) : nil
         let result: StepResult
         choiceEscalation = false
+        previousStepSettled = lastCheckSettled
+        lastCheckSettled = false
         let verifyingSpeculation = dispatchedSuccessor == step.id
         dispatchedSuccessor = nil
         do {
@@ -514,6 +520,13 @@ public actor Orchestrator {
       choiceEscalation = true
       return .escalate(.decisionRequested)
     case .wait:
+      // Plans add fixed waits for loading. When the previous step's check already saw the
+      // screen settled, the wait only costs time; the next step's checks still wait for loading.
+      if previousStepSettled {
+        await logEntry(.wait, stepId: step.id, reason: "planned-skipped",
+          detail: "previous step already settled (\(step.action.seconds ?? 1) s planned)")
+        return .done
+      }
       await deps.presenter.update(AgentStatus(phase: .acting, activity: text.waiting, target: step.intent, mind: .system1))
       try await tracedWait(.seconds(step.action.seconds ?? 1), stepId: step.id, reason: "planned")
       return .done
@@ -813,6 +826,9 @@ public actor Orchestrator {
     let targetBudget = Duration.seconds(settings.maxWaitSeconds.isFinite ? min(120, max(0, settings.maxWaitSeconds)) : 10)
     // An earlier attempt acted and was judged unmet: its result may have appeared since.
     var actedBefore = false
+    // The target was scrolled into view: the step's result may have been there all along
+    // (an expanded section below the fold; pressing its toggle would collapse it).
+    var revealed = false
     while true {
       try Task.checkCancellation()
       attempt += 1
@@ -837,9 +853,10 @@ public actor Orchestrator {
         observation = try await deps.perceiver.observe(app, includeScreenshot: true)
       }
       let pre = StateComposer.preCheck(
-        step: step, observation: observation, candidates: candidates, outline: outline, alreadyDoneCheck: actedBefore)
+        step: step, observation: observation, candidates: candidates, outline: outline,
+        alreadyDoneCheck: actedBefore || revealed)
       let r1 = try await decide(pre.request, step: step, phase: "pre")
-      if actedBefore, let done = r1[StateComposer.QuestionID.postcondition]?.yesProbability,
+      if actedBefore || revealed, let done = r1[StateComposer.QuestionID.postcondition]?.yesProbability,
         done >= policy.thresholds.postcondition
       {
         return .done
@@ -875,6 +892,27 @@ public actor Orchestrator {
             return .escalate(reason)
           }
           target = .box(bounds)
+        }
+      }
+
+      // A target outside the visible part of the window: show it first, then look again. The
+      // user sees what happens, and System 1 can check whether the result is already there.
+      if !revealed, step.action.kind != .scroll, case .element(_, let element) = target,
+         element.actions.contains(where: { $0 == "ScrollToVisible" || $0 == "AXScrollToVisible" }),
+         Self.isOutsideView(element, in: observation) {
+        revealed = true
+        do {
+          let report = try await dispatch(
+            ActionCommand(action: Action(kind: .scroll, direction: .intoView), app: app,
+              windowId: observation.windowId, target: target),
+            stepId: step.id, phase: "reveal")
+          if report.dispatched {
+            try await tracedWait(.milliseconds(150), stepId: step.id, reason: "reveal")
+            attempt -= 1
+            continue
+          }
+        } catch {
+          try Task.checkCancellation()
         }
       }
 
@@ -1084,6 +1122,7 @@ public actor Orchestrator {
       }
       await logEntry(.postCheck, stepId: step.id, reason: loading ? "loading" : nil,
         detail: String(describing: finalVerdict))
+      lastCheckSettled = finalVerdict == .done && nextChoice == "done" && !stillChanging
       guard finalVerdict == .wait else { return finalVerdict }
       if loading {
         await deps.presenter.update(AgentStatus(phase: .checking, activity: text.waiting,
@@ -1171,6 +1210,15 @@ public actor Orchestrator {
 
   private var canUseImages: Bool {
     settings.sendScreenshots && deps.decision.capabilities.supportsImages
+  }
+
+  /// True when the element's center lies outside the window's frame (scrolled out of view).
+  static func isOutsideView(_ element: DriverElement, in observation: AppObservation) -> Bool {
+    guard let frame = element.frame, frame.width > 0, frame.height > 0 else { return false }
+    let window = observation.snapshot?.elements.first { $0.role == "AXWindow" }?.frame ?? observation.screenshot?.frame
+    guard let window, window.width > 0, window.height > 0 else { return false }
+    let x = frame.x + frame.width / 2, y = frame.y + frame.height / 2
+    return x < window.x || x > window.x + window.width || y < window.y || y > window.y + window.height
   }
 
   /// Precondition probability below which a missing target is waited for before a box is tried.

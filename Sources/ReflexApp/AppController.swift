@@ -48,7 +48,9 @@ final class AppController {
   }
 
   func start() {
-    VisualCursorConfiguration.current = VisualCursorConfiguration(enabled: true)
+    // The cursor shows where Reflex acts; it should not hold up the action (a full-length
+    // glide took 1.4 s per click). 0.3 keeps the motion and lands in about 0.4 s.
+    VisualCursorConfiguration.current = VisualCursorConfiguration(enabled: true, maxTempo: 0.3)
     installStatusItem()
     panelModel.onSubmit = { [weak self] request in self?.submit(request) }
     panelModel.onCancel = { [weak self] in self?.escapePressed() }

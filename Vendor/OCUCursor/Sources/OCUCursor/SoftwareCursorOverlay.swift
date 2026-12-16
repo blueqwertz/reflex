@@ -286,11 +286,12 @@ enum SoftwareCursorOverlay {
         let isFreshStart = displayedTipPosition == nil
         let startPoint = displayedTipPosition ?? defaultInitialTipPosition()
         let now = CACurrentMediaTime()
-        tempo = adaptiveCursorTempo(
+        // REFLEX PATCH: capped by VisualCursorConfiguration.maxTempo.
+        tempo = min(adaptiveCursorTempo(
             previous: tempo,
             gap: lastInteractionEnd.map { now - $0 } ?? .infinity,
             floor: burstTempoFloor
-        )
+        ), VisualCursorConfiguration.current.clampedMaxTempo)
         defer { if VisualCursorSupport.isCurrent(generation) { lastInteractionEnd = CACurrentMediaTime() } }
 
         observationPhase = "moving"

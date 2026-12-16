@@ -10,18 +10,27 @@ public struct VisualCursorConfiguration: Sendable, Equatable {
     public var enabled: Bool
     /// Lowest tempo a burst of actions can reach, 0 < x ≤ 1 (was OPEN_COMPUTER_USE_CURSOR_BURST_FLOOR, default 0.15).
     public var burstFloor: Double
+    /// Highest tempo, 0 < x ≤ 1: travel and pulse take at most this share of their full
+    /// length (REFLEX PATCH; 1 keeps the original pace, about 1.4 s per move).
+    public var maxTempo: Double
     /// Write per-frame observation snapshots here (was OPEN_COMPUTER_USE_VISUAL_CURSOR_OBSERVATION_FILE, default off).
     public var observationFile: URL?
 
-    public init(enabled: Bool = true, burstFloor: Double = 0.15, observationFile: URL? = nil) {
+    public init(enabled: Bool = true, burstFloor: Double = 0.15, maxTempo: Double = 1, observationFile: URL? = nil) {
         self.enabled = enabled
         self.burstFloor = burstFloor
+        self.maxTempo = maxTempo
         self.observationFile = observationFile
     }
 
     var clampedBurstFloor: Double {
         guard burstFloor.isFinite, burstFloor > 0 else { return 0.15 }
         return min(burstFloor, 1)
+    }
+
+    var clampedMaxTempo: Double {
+        guard maxTempo.isFinite, maxTempo > 0 else { return 1 }
+        return min(maxTempo, 1)
     }
 
     private final class Storage: @unchecked Sendable {

@@ -128,4 +128,64 @@ struct LoadingAndRoutingTests {
     #expect(await brain.repairRequests.count == 2)
     #expect(await presenter.prompts.isEmpty)
   }
+
+  @Test func plannedWaitIsSkippedWhenThePreviousStepSettled() async throws {
+    let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let log = DecisionLog(directory: directory)
+    let h = Harness(log: log)
+    let wait = Step(id: "w", intent: "Warten", action: Action(kind: .wait, seconds: 3), postcondition: "Geladen.")
+    let result = await h.orchestrator.run(plan: Plan(goal: "g", steps: [pressNewNote(), wait]), request: "r")
+    await log.close()
+    #expect(result.outcome == .succeeded)
+    let all = try events(directory)
+    #expect(all.contains { $0.kind == .wait && $0.reason == "planned-skipped" })
+    #expect(!all.contains { $0.kind == .wait && $0.reason == "planned" })
+  }
+
+  @Test(arguments: [true, false])
+  func targetBelowTheFoldIsScrolledIntoViewAndCheckedFirst(alreadyDone: Bool) async throws {
+    let perceiver = ScrollingPerceiver()
+    let decision = ScriptedDecision()
+    await decision.set(post: alreadyDone ? [(0.95, 0.02, "done")] : [(0.1, 0.02, "retry"), (0.95, 0.02, "done")])
+    let h = Harness(decision: decision)
+    let orchestrator = Orchestrator(
+      dependencies: Orchestrator.Dependencies(
+        perceiver: perceiver, candidates: SimpleCandidates(), actuator: h.actuator, decision: decision,
+        reasoning: nil, difficultReasoning: nil, presenter: h.presenter, log: nil, ownPid: 1),
+      settings: ReflexSettings(), sleep: { _ in })
+    let result = await orchestrator.run(plan: Plan(goal: "g", steps: [pressNewNote()]), request: "r")
+    #expect(result.outcome == .succeeded)
+    let commands = await h.actuator.commands
+    #expect(commands.first?.action.direction == .intoView)
+    #expect(commands.map(\.action.kind) == (alreadyDone ? [.scroll] : [.scroll, .press]))
+    let pre = await decision.requests.filter { $0.questions.contains { $0.id == StateComposer.QuestionID.grounding } }
+    #expect(pre.count == 2)
+    #expect(pre.last?.questions.contains { $0.id == StateComposer.QuestionID.postcondition } == true)
+  }
 }
+
+/// A window whose "Neue Notiz" button starts below the visible area until it is revealed.
+actor ScrollingPerceiver: Perceiver {
+  private var revealed = false
+  private var counter = 0
+
+  func reveal() { revealed = true }
+  func frontmostApp() async -> AppRef? { notesApp }
+  func runningAppNames() async -> [String] { ["Notizen"] }
+
+  func observe(_ app: AppRef, includeScreenshot: Bool) async throws -> AppObservation {
+    counter += 1
+    // The first observation is the one before the reveal; every later one shows the button.
+    let y: Double = counter == 1 ? 1500 : 400
+    let snapshot = DriverSnapshotResult(
+      snapshotId: "s\(counter)", target: DriverTarget(pid: 400, windowId: 11), windowTitle: "Notizen",
+      elements: [
+        DriverElement(index: 0, role: "AXWindow", label: "Notizen", frame: DriverRect(x: 0, y: 0, width: 1000, height: 800)),
+        DriverElement(index: 1, parentIndex: 0, role: "AXButton", label: "Neue Notiz",
+          frame: DriverRect(x: 100, y: y, width: 80, height: 24), actions: ["Press", "ScrollToVisible"]),
+      ])
+    return AppObservation(app: app, windowId: 11, windowTitle: "Notizen", snapshot: snapshot)
+  }
+}
+
