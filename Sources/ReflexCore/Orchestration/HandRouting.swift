@@ -20,6 +20,9 @@ struct HandRouting {
   /// Explicit first app launch: the chosen option at least this likely and this far ahead of the next.
   static let directAppMinimum = 0.5
   static let directAppMargin = 0.2
+  /// A listed UI step on a task Jev rated hard: the chosen press at least this likely and this far ahead.
+  static let clearStepMinimum = 0.6
+  static let clearStepMargin = 0.3
 
   let actions: [Step]
   let request: DecisionRequest
@@ -28,7 +31,8 @@ struct HandRouting {
   let loop: Bool
   /// Options that press a listed element (not the planned target as a bare description).
   let elementIndices: Set<Int>
-  /// The installed app the first turn of a request opens by name ("öffne Rechner"), nil otherwise.
+  /// The app the first turn of a request opens by name ("öffne Rechner", "Spotify öffnen", or a
+  /// running app named by its words: "spotify pausieren"), nil otherwise.
   let directApp: String?
 
   /// `loop`: Jev works on the whole request step by step (System 1 first). Each option is one
@@ -55,8 +59,11 @@ struct HandRouting {
     var matchingApps = apps.filter { !$0.isEmpty && step.intent.localizedCaseInsensitiveContains($0) }
     // "öffne canvas wu": the words after the verb are an app only if such an app is installed
     // (`launchable`, checked by the caller); nil keeps the guess (no checker configured).
+    // Without a checker the verb-first name is kept as a guess; the suffix form ("Spotify öffnen")
+    // is offered only when the checker confirmed it.
+    let verbFirst = Self.explicitAppName(in: Self.firstClause(step.intent)) != nil
     if matchingApps.isEmpty, let name = Self.firstAppName(in: step.intent),
-       launchable.map({ $0.contains { $0.caseInsensitiveCompare(name) == .orderedSame } }) ?? true {
+       launchable.map({ $0.contains { $0.caseInsensitiveCompare(name) == .orderedSame } }) ?? verbFirst {
       matchingApps = [name]
     }
     for app in matchingApps {
@@ -193,18 +200,26 @@ struct HandRouting {
         instructions: "The whole objective is already reached on the screen now. A search requires actual matching results, never a typed query or autocomplete suggestions alone.", kind: .yesNo()))
     }
     if initial, capabilities.maxScoreLevels >= 3, capabilities.supports(.score([])) {
-      questions.append(Question(id: Self.difficultyID, instructions: "Classify the full objective in the current UI.",
+      questions.append(Question(id: Self.difficultyID,
+        instructions: loop
+          ? "Classify the next action toward the objective in the current UI, not the whole objective."
+          : "Classify the full objective in the current UI.",
         kind: .score(loop
-          ? ["Easy: the listed kinds of actions (clicks, scrolling, typing, keys) can do it step by step",
-             "Unsure whether the listed kinds of actions suffice",
-             "Hard: needs knowledge not on screen (addresses, menus, shortcuts), several apps, risky changes, or planning"]
+          ? ["Easy: the next action is one listed click, scroll, typing or key press",
+             "Unsure: the next action may need several listed steps, or its target is unclear",
+             "Hard: the next action needs knowledge not on screen (addresses, menus, shortcuts), a risky change, or reasoning"]
           : ["One unambiguous low-risk action from the list suffices", "One action might suffice but the target or outcome is uncertain", "Several actions, a risky change, or reasoning are needed"])))
     }
     self.loop = loop
-    // First turn only: the request names an app to open by verb, and the installed check confirmed it.
-    if loop, initial, progress.isEmpty, let name = Self.firstAppName(in: step.intent),
-       launchable?.contains(where: { $0.caseInsensitiveCompare(name) == .orderedSame }) == true {
-      directApp = name
+    // First turn only: the request names an app to open, by verb ("öffne Rechner", "Spotify öffnen",
+    // confirmed installed by the caller) or as a running app named by its words ("spotify pausieren").
+    if loop, initial, progress.isEmpty {
+      if let name = Self.firstAppName(in: step.intent),
+         launchable?.contains(where: { $0.caseInsensitiveCompare(name) == .orderedSame }) == true {
+        directApp = name
+      } else {
+        directApp = Self.namedRunningApp(in: step.intent, apps: apps)
+      }
     } else {
       directApp = nil
     }
@@ -230,6 +245,7 @@ struct HandRouting {
     self.elementIndices = elementIndices
     self.directApp = nil
   }
+
 
   /// A second, smaller question when the first had a plausible favorite but was not sure
   /// (Canvas: the right course at 0.66 among 67 options went to a 7 s plan). Only the leading
@@ -341,10 +357,11 @@ struct HandRouting {
     return (parts + ["top: " + top.joined(separator: "; ")]).joined(separator: " | ")
   }
 
-  /// First turn of a request that names an installed app to open ("öffne Rechner"): when Jev clearly
-  /// picks opening that app, the option is taken even if the task is rated hard or the overall
-  /// confidence is low. Opening an app is reversible and needs no text from a model. Clear means
-  /// the option is at least `directAppMinimum` likely and `directAppMargin` ahead of the next one.
+  /// First turn of a request that names an installed or running app to open ("öffne Rechner",
+  /// "spotify pausieren"): when Jev clearly picks opening that app, the option is taken even if the
+  /// task is rated hard or the overall confidence is low. Opening an app is reversible and needs no
+  /// text from a model. Clear means the option is at least `directAppMinimum` likely and
+  /// `directAppMargin` ahead of the next one.
   private func directAppOption(_ result: DecisionResult) -> Step? {
     guard let directApp, loop,
           case .choice(let choice, _, let probabilities)? = merged(result[Self.choiceID]) else { return nil }
@@ -360,14 +377,33 @@ struct HandRouting {
     return option
   }
 
+  /// A task Jev rates hard still takes its next action when that action is one clear, harmless press
+  /// on an element on screen: the top option at least `clearStepMinimum` likely and `clearStepMargin`
+  /// ahead of the next, and the grounding gate (confidence, margin) accepts it. Anything else, such as
+  /// an unlisted target, a text entry, an unclear pick, keeps the veto.
+  private func clearListedOption(_ result: DecisionResult, policy: EscalationPolicy) -> Step? {
+    guard case .choice(let choice, _, let probabilities)? = merged(result[Self.choiceID]) else { return nil }
+    let ranked = probabilities.sorted { $0.value != $1.value ? $0.value > $1.value : $0.key < $1.key }
+    guard let top = ranked.first, top.key == choice, top.key.first == "a",
+          top.value >= Self.clearStepMinimum,
+          top.value - (ranked.dropFirst().first?.value ?? 0) >= Self.clearStepMargin,
+          let index = Int(top.key.dropFirst()), actions.indices.contains(index),
+          elementIndices.contains(index) else { return nil }
+    let option = actions[index]
+    guard option.action.kind == .press, Self.harmless(option) else { return nil }
+    guard case .accept(let accepted) = policy.judgeGrounding(merged(result[Self.choiceID]), noneLabel: Self.deferLabel),
+          accepted == top.key else { return nil }
+    return option
+  }
+
   func selected(_ result: DecisionResult, policy: EscalationPolicy) -> Step? {
     if let direct = directAppOption(result) { return direct }
     if loop, request.questions.contains(where: { $0.id == Self.difficultyID }) {
-      // Step by step: only a task Jev itself rates hard goes to a plan; otherwise the
-      // confidence in the next action decides.
+      // Step by step: Jev rates the next action, not the whole task. A hard rating vetoes everything
+      // except one clear, harmless press on a listed element.
       if case .score(let score, _, let probabilities)? = result[Self.difficultyID],
          score.isFinite, score >= 1.5 || (probabilities[2] ?? 0) >= 0.5 {
-        return nil
+        return clearListedOption(result, policy: policy)
       }
     } else if request.questions.contains(where: { $0.id == Self.difficultyID }) {
       guard case .score(let score, let confidence, let probabilities)? = result[Self.difficultyID],
@@ -488,21 +524,102 @@ struct HandRouting {
   }
 
   static func firstAppName(in request: String) -> String? {
-    let clause = request.range(of: #"(?i)[,;]|\s+(?:und|dann|and|then)\s+"#, options: .regularExpression)
+    let clause = firstClause(request)
+    return explicitAppName(in: clause) ?? trailingAppName(in: clause)
+  }
+
+  /// The request up to its first comma, "und", "dann", "and" or "then".
+  static func firstClause(_ request: String) -> String {
+    request.range(of: #"(?i)[,;]|\s+(?:und|dann|and|then)\s+"#, options: .regularExpression)
       .map { String(request[..<$0.lowerBound]) } ?? request
-    return explicitAppName(in: clause)
   }
 
   static func explicitAppName(in request: String) -> String? {
     let words = request.split(whereSeparator: \.isWhitespace)
     guard let verb = words.first?.lowercased(), ["öffne", "starte", "open", "launch"].contains(verb)
     else { return nil }
-    let names = words.dropFirst()
+    return appName(words.dropFirst())
+  }
+
+  /// The suffix form: "Spotify öffnen", "Rechner starten". The caller checks that it is installed.
+  static func trailingAppName(in request: String) -> String? {
+    let words = request.split(whereSeparator: \.isWhitespace)
+    guard let verb = words.last?.lowercased(), ["öffnen", "starten", "open", "launch"].contains(verb)
+    else { return nil }
+    return appName(words.dropLast())
+  }
+
+  private static func appName(_ names: ArraySlice<Substring>) -> String? {
     guard (1...4).contains(names.count), names.allSatisfy({ word in
       !["und", "dann", "and", "then"].contains(word.lowercased())
         && word.allSatisfy { $0.isLetter || $0.isNumber || $0 == "-" }
     }) else { return nil }
     return names.joined(separator: " ")
+  }
+
+  /// Words that make opening a named app the wrong next step: negation, quitting, closing, deleting,
+  /// hiding. Stored folded, like the request's words.
+  static let appRiskWords: Set<String> = Set([
+    "nicht", "kein", "keine", "keinen", "ohne", "nie", "not", "no", "never", "without", "don",
+    "beende", "beenden", "schließe", "schließen", "schliesse", "schliessen", "stoppe", "stoppen",
+    "quit", "close", "stop", "kill", "lösche", "löschen", "loesche", "loeschen", "delete",
+    "entferne", "remove", "deinstalliere", "uninstall", "minimiere", "verstecke", "hide", "force",
+  ].map { HandRouting.folded($0) })
+
+  /// The one running app the request names by its words, in any order ("spotify pausieren",
+  /// "pausiere bitte Spotify"). Nil when no app or several match (of two overlapping names the
+  /// longer one wins: "Apple Music" over "Music"), when the name appears only inside quotes, or when
+  /// the request negates, quits, closes or deletes something.
+  static func namedRunningApp(in request: String, apps: [String]) -> String? {
+    let tokens = nameWords(unquoted(request))
+    guard !tokens.isEmpty, tokens.allSatisfy({ !appRiskWords.contains($0) }) else { return nil }
+    var hits: [(name: String, words: [String])] = []
+    for app in apps {
+      let words = nameWords(app)
+      if !words.isEmpty, containsPhrase(tokens, words) { hits.append((app, words)) }
+    }
+    let outer = hits.filter { hit in
+      !hits.contains { $0.words.count > hit.words.count && containsPhrase($0.words, hit.words) }
+    }
+    let names = Set(outer.map(\.name))
+    return names.count == 1 ? names.first : nil
+  }
+
+  /// The request without the text inside quotes: content to type or search for, not a name to act on.
+  /// An opening quote without its closing one hides the rest of the request.
+  static func unquoted(_ request: String) -> String {
+    let closers: [Character: Character] = ["\"": "\"", "„": "“", "“": "”", "«": "»"]
+    var text = ""
+    var closer: Character?
+    for character in request {
+      if let close = closer {
+        if character == close { closer = nil }
+        continue
+      }
+      if let close = closers[character] {
+        closer = close
+        text.append(" ")
+        continue
+      }
+      text.append(character)
+    }
+    return text
+  }
+
+  static func folded(_ text: String) -> String {
+    text.folding(options: [.caseInsensitive, .diacriticInsensitive], locale: nil)
+  }
+
+  /// The folded words of a name or request, without punctuation.
+  static func nameWords(_ text: String) -> [String] {
+    folded(text).split { !$0.isLetter && !$0.isNumber }.map(String.init)
+  }
+
+  private static func containsPhrase(_ words: [String], _ phrase: [String]) -> Bool {
+    guard !phrase.isEmpty, words.count >= phrase.count else { return false }
+    return (0...(words.count - phrase.count)).contains { start in
+      Array(words[start..<(start + phrase.count)]) == phrase
+    }
   }
 
   static func webURL(in request: String) -> String? {

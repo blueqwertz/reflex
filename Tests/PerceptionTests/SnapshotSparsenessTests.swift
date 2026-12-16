@@ -3,6 +3,7 @@ import Foundation
 import Testing
 
 @testable import Perception
+@testable import ReflexCore
 
 /// A Spotify-like answer: the window and its four title-bar buttons, nothing else.
 private func chromeOnlySnapshot(truncated: Bool = false) -> DriverSnapshotResult {

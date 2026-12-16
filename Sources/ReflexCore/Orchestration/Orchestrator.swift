@@ -116,7 +116,7 @@ public actor Orchestrator {
   private var lessons: [String] = []
   /// Texts written by `generate` steps, by name; later steps use them as `{{name}}`.
   private var verifiedSource: (app: AppObservation, time: ContinuousClock.Instant)?
-  private var openedDuringGeneration: (step: Step, result: StepResult)?
+  private var overlappedLaunch: (step: Step, result: StepResult)?
   private var draft: DraftPolicy?
   private var draftVerified = false
   private var pendingSearch: SearchInteraction?
@@ -217,7 +217,7 @@ public actor Orchestrator {
         context.earlier.append("Already done for this request (do not repeat; plan only what is left): "
           + handProgress.joined(separator: "; "))
       }
-      let plan = try await makePlan(request: request, context: context)
+      let plan = try await planWithIndependentLaunch(request, context: context)
       try plan.validate()
       noteRequests = (plan.remember ?? []).filter { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
       let result = await execute(plan: plan, request: request, started: started)
@@ -269,6 +269,34 @@ public actor Orchestrator {
       return context
     }
     return try await reasoningContext(includeScreenshot: settings.planScreenshot)
+  }
+
+  /// Only after Jev handed off. Overlap an unconditional, explicitly named first clause
+  /// with planning from the captured context. Never speculate a press, text or shortcut.
+  private func planWithIndependentLaunch(_ request: String, context: ReasoningContext) async throws -> Plan {
+    guard handProgress.isEmpty, draft == nil, !RiskyRequest.matches(request),
+          let separator = request.range(of: #"(?i)\s+(?:und dann|und|and then|and|then|dann)\s+|[,;]\s*"#, options: .regularExpression),
+          !request[separator.upperBound...].isEmpty,
+          let name = HandRouting.firstAppName(in: String(request[..<separator.lowerBound])),
+          request.range(of: #"(?i)\b(wenn|falls|nicht|kein\w*|nur|if|unless|not|never|only|don't|don’t)\b"#, options: .regularExpression) == nil,
+          let installed = deps.appInstalled, await installed(name),
+          context.frontmostApp?.caseInsensitiveCompare(name) != .orderedSame else {
+      return try await makePlan(request: request, context: context)
+    }
+    let launch = Step(id: "parallel-open", intent: name, action: Action(kind: .openApp, appName: name),
+      postcondition: "The requested app has a window.")
+    let captured = context
+    async let planning = makePlan(request: request, context: captured)
+    isLastStep = false
+    let opened = try await runSystemStep(launch)
+    await deps.presenter.update(AgentStatus(phase: .planning, activity: text.planning, mind: .system2))
+    let plan = try await planning
+    if case .done = opened, let first = plan.steps.first, first.action.kind == .openApp,
+       first.risk == .none, first.effectivePrecondition == nil,
+       first.action.bundleId.map({ $0 == currentApp?.bundleId }) ?? (first.action.appName?.caseInsensitiveCompare(name) == .orderedSame) {
+      overlappedLaunch = (first, .done)
+    }
+    return plan
   }
 
   /// The fast planner first; System 2 for risky requests, risky plans and when the planner fails.
@@ -338,7 +366,7 @@ public actor Orchestrator {
     earlier = []
     shownAnswer = nil
     verifiedSource = nil
-    openedDuringGeneration = nil
+    overlappedLaunch = nil
     draft = DraftPolicy(request)
     draftVerified = false
     pendingSearch = nil
@@ -347,6 +375,7 @@ public actor Orchestrator {
     generated = [:]
     openedURLs = []
     handObjective = nil
+    handProgress = []
     handFiles = nil
     lastHandWhy = nil
     stats.build = deps.build
@@ -387,8 +416,8 @@ public actor Orchestrator {
         let verifyingSpeculation = dispatchedSuccessor == step.id
         dispatchedSuccessor = nil
         do {
-          if let opened = openedDuringGeneration, opened.step == step {
-            openedDuringGeneration = nil
+          if let opened = overlappedLaunch, opened.step == step {
+            overlappedLaunch = nil
             result = opened.result
           } else if verifyingSpeculation {
             switch try await postCheck(step, attempt: 1, retryable: false) {
@@ -466,7 +495,12 @@ public actor Orchestrator {
           try patch.validate(against: plan)
           switch patch.decision {
           case .patch:
-            if let lesson = patch.lesson { lessons.append(lesson) }
+            // A proposed repair is a hypothesis, not evidence that its explanation is true.
+            // Persist only facts derived from observed successful actions in finish().
+            if patch.lesson != nil {
+              await logEntry(.reasoning, stepId: step.id, reason: "lesson-unverified",
+                detail: "Repair explanation excluded from long-term memory")
+            }
             // Steps before the cut stay; execution resumes at the first replaced position.
             let from = patch.fromStepId ?? step.id
             let cut = plan.steps.firstIndex { $0.id == from } ?? index
@@ -508,7 +542,7 @@ public actor Orchestrator {
       ? .failed("Suchergebnisse nicht bestätigt.") : outcome == .succeeded && draft != nil && !draftVerified
       ? .failed("Entwurf und Empfänger konnten nicht bestätigt werden.") : outcome
     verifiedSource = nil
-    openedDuringGeneration = nil
+    overlappedLaunch = nil
     let elapsed = ContinuousClock.now - started
     stats.durationSeconds = Double(elapsed.components.seconds) + Double(elapsed.components.attoseconds) / 1e18
     stats.succeeded = outcome == .succeeded
@@ -599,7 +633,29 @@ public actor Orchestrator {
       launchable: launchable, knownURLs: knownURLs, files: files, relevantCandidates: relevant)
     guard !routing.actions.isEmpty else { return HandPick() }
     let phase = loop ? (initial ? "route" : "hand") : "delegate"
-    let result = try await decide(routing.request, step: step, phase: phase)
+    var decision = routing.request
+    // Ask about the next operation in the same round trip. A query may only come
+    // from the request and a single empty, non-secure search control.
+    let fields = (observation?.snapshot?.elements ?? []).filter {
+      SearchInteraction.searchField($0) && $0.enabled != false && !$0.valueTruncated &&
+        ($0.value ?? "").isEmpty && $0.label?.isEmpty == false
+    }
+    let local = loop && draft == nil && pendingSearch == nil && observation?.blocked == false &&
+      !RiskyRequest.matches(step.intent) && capabilities.supports(.yesNo())
+    var spans: [SemanticQuery.QuerySpan] = []
+    if local, fields.count == 1, let label = fields.first?.label {
+      spans = SemanticQuery.spans(in: step.intent, maxSpans: min(40, capabilities.maxChoiceOptions - 1))
+      if let question = SemanticQuery.question(for: spans) {
+        decision.questions.append(question)
+        decision.questions.append(Question(id: "search_next", instructions:
+          "Is searching in the empty field \(StateComposer.quoted(label)) in this app definitely the correct next step? Answer no for playback controls, visible matching results, composing text, or any ambiguity.", kind: .yesNo()))
+      }
+    }
+    if local, !initial, observation?.screenshot != nil {
+      decision.questions.append(Question(id: "single_control", instructions:
+        "Is exactly one clearly visible, reversible, non-submitting control sufficient to complete the remaining objective with one click? Answer no for typing, navigation through multiple steps, ambiguity or an already satisfied goal.", kind: .yesNo()))
+    }
+    let result = try await decide(decision, step: step, phase: phase)
     try Task.checkCancellation()
     lastHandDefer = routing.deferProbability(result)
     var selected = routing.selected(result, policy: policy)
@@ -620,6 +676,24 @@ public actor Orchestrator {
         }
       }
     }
+    let needsText = selected?.action.text == "{{\(HandRouting.generatedName)}}"
+    if local, selected == nil || needsText, fields.count == 1, let field = fields.first, let label = field.label,
+       (result["search_next"]?.yesProbability ?? 0) >= 0.95,
+       let query = SemanticQuery.decode(result[SemanticQuery.questionID], spans: spans),
+       !query.contains("{{"), !query.contains("⏎"), query.rangeOfCharacter(from: .controlCharacters) == nil {
+      selected = Step(id: step.id, intent: "Search for " + query, action: .type(query),
+        target: TargetSpec(description: label, roleHint: field.role, textHints: [label]),
+        precondition: "The named search field is still empty and available.",
+        postcondition: "The main view shows search results for " + query)
+    }
+    if local, selected == nil, !initial, (result["single_control"]?.yesProbability ?? 0) >= 0.97,
+       let visual = routing.actions.first(where: { $0.action.kind == .press &&
+         $0.target?.roleHint == nil && $0.target?.description == step.intent }) {
+      // The usual fresh grounding, risk, precondition and post checks still run.
+      selected = visual
+      selected?.precondition = "The exact control for the remaining objective is visible and the goal is not already satisfied."
+      selected?.postcondition = step.postcondition
+    }
     if loop, selected != nil, let app = observation?.app { currentApp = app }
     let view = [observation?.app.bundleId ?? "", observation?.windowTitle ?? ""]
       + (candidates?.candidates.map(\.label) ?? [])
@@ -629,7 +703,7 @@ public actor Orchestrator {
 
   /// System 1 first: Jev works on the request one action at a time, each checked like a plan
   /// step, and is asked on every turn whether the request is done. It hands over to System 2
-  /// (returns nil, with `handProgress` for the plan) when it rates the task hard at the start,
+  /// (returns nil, with `handProgress` for the plan) when it lacks a safe next action,
   /// is not sure about the next action, repeats an action on an unchanged screen (a loop), or a
   /// step escalates. A step may be text the reasoning model writes, typed by Jev.
   private func runHandLoop(_ request: String, started: ContinuousClock.Instant) async throws -> TaskResult? {
@@ -942,7 +1016,7 @@ public actor Orchestrator {
        appName.lowercased() == "whatsapp", stats.request.localizedCaseInsensitiveContains(appName),
        successor.action.bundleId == nil || successor.action.bundleId == "net.whatsapp.WhatsApp" {
       let opened = try await runSystemStep(successor)
-      openedDuringGeneration = (successor, opened)
+      overlappedLaunch = (successor, opened)
       await deps.presenter.update(status)
     }
     let written: String
@@ -1210,6 +1284,19 @@ public actor Orchestrator {
     var preconditionRechecked = false
     // A place named by order or position is grounded on the picture as well (when allowed).
     let spatial = HandRouting.spatialOrdinal(in: step.intent + " " + (step.target?.description ?? ""))
+    // A sparse accessibility tree whose box was rejected gets one fresh look before escalation.
+    var sparseRetried = false
+    // A typed search query leaves the pending search evidence that the following wait checks.
+    // Kept (not replaced) when the same query is already pending, so a submitted search keeps its state.
+    func rememberSearch(_ step: Step, successor: Step?, app: AppRef, window: Int?) {
+      guard draft == nil, step.risk == .none, [.type, .setValue].contains(step.action.kind),
+            let query = step.action.kind == .type ? step.action.text : step.action.value, !query.isEmpty,
+            !query.contains(where: { $0.isNewline || $0 == "⏎" }), let window,
+            step.expectsResults || (successor?.action.kind == .wait && successor?.expectsResults == true)
+      else { return }
+      if let pending = pendingSearch, pending.query == query, pending.app.pid == app.pid, pending.window == window { return }
+      pendingSearch = SearchInteraction(query: query, app: app, window: window)
+    }
     while true {
       try Task.checkCancellation()
       attempt += 1
@@ -1239,7 +1326,8 @@ public actor Orchestrator {
       }
       let outline = observation.snapshot.map { deps.candidates.outline(of: $0, excludingPid: deps.ownPid, limit: 40) } ?? []
       let axThin = wantsElement && (candidates?.candidates.isEmpty ?? true)
-      if axThin, canUseImages {
+      let sparse = observation.snapshot.map { SnapshotSparseness.assess($0) != .adequate } ?? true
+      if axThin, canUseImages, observation.screenshot == nil {
         observation = try await observe(app, includeScreenshot: true)
       }
       var pre = StateComposer.preCheck(
@@ -1302,10 +1390,44 @@ public actor Orchestrator {
           // accessibility tree does not list needs more confidence.
           let minimum = !axThin && reason == .noMatchingElement ? EscalationPolicy.unlistedBoxConfidence : 0
           guard let bounds = try await locateByBox(step, app: app, observation: observation, minimum: minimum) else {
+            // Sparse chrome and the box rejected: the app may have finished building its tree.
+            // One fresh observation and grounding within the wait budget, then escalate.
+            if (axThin || sparse), !sparseRetried, targetWait < targetBudget {
+              sparseRetried = true
+              let interval = min(targetDelay, targetBudget - targetWait)
+              try await tracedWait(interval, stepId: step.id, reason: "sparse-retry")
+              targetWait += interval
+              attempt -= 1
+              continue
+            }
             return .escalate(reason)
           }
           target = .box(bounds)
         }
+      }
+
+      // The field already holds exactly the text this step writes: writing it again would only
+      // duplicate it. Submit text, drafts and an ambiguous field always go through.
+      if draft == nil, step.risk == .none, step.action.kind == .type || step.action.kind == .setValue,
+         case .element(_, let field) = target,
+         let intended = step.action.kind == .type ? step.action.text : step.action.value,
+         !intended.isEmpty, !intended.contains(where: { $0.isNewline || $0 == "⏎" }),
+         let current = SpeculativeFieldWrite.sameField(as: field, in: observation.snapshot),
+         current.enabled != false, current.subrole != "AXSecureTextField",
+         SpeculativeFieldWrite.isWritableField(current) || SearchInteraction.searchField(current),
+         !current.valueTruncated, current.value == intended {
+        await logEntry(.postCheck, stepId: step.id, reason: "already-there",
+          detail: "Exact field value already present")
+        stats.verifiedChecks = (stats.verifiedChecks ?? 0) + 1
+        rememberSearch(step, successor: successor, app: app, window: observation.windowId)
+        if step.expectsResults, pendingSearch != nil {
+          switch try await postCheck(step, attempt: attempt, retryable: false, target: target, before: observation) {
+          case .done: return .done
+          case .escalate(let reason): return .escalate(reason)
+          default: return .escalate(.postconditionFailed)
+          }
+        }
+        return .done
       }
 
       // A toggle already in the state the step asks for: pressing it would undo it (Canvas:
@@ -1436,12 +1558,8 @@ public actor Orchestrator {
         }
         return .failed("Entwurf stimmt nicht mit dem erwarteten Text überein oder ist nicht lesbar. Keine erneute Eingabe.")
       }
-      if draft == nil, dispatched, !outcomeUnknown, step.risk == .none,
-         step.action.kind == .type, let query = step.action.text, !query.isEmpty,
-         !query.contains(where: { $0.isNewline || $0 == "⏎" }),
-         let window = observation.windowId,
-         step.expectsResults || (successor?.action.kind == .wait && successor?.expectsResults == true) {
-        pendingSearch = SearchInteraction(query: query, app: app, window: window)
+      if dispatched, !outcomeUnknown {
+        rememberSearch(step, successor: successor, app: app, window: observation.windowId)
       }
       if dispatched, !outcomeUnknown, step.action.kind == .type {
         try await verifyTyping(step, target: target, app: app, window: observation.windowId)

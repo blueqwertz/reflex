@@ -18,17 +18,18 @@ import Testing
     return await h.orchestrator.run(plan: Plan(goal: "g", steps: [pressNewNote()]), request: "Öffne Canvas WU")
   }
 
-  @Test func lessonFromASuccessfulRepairIsSavedAndPlannedWith() async throws {
+  @Test func successfulRepairStoresOnlyObservedSiteMapping() async throws {
     let memory = AgentMemory(url: nil)
     let result = await Self.repairedRun(memory: memory, post: [(0.1, 0.0, "escalate"), (0.95, 0.0, "done")])
     #expect(result.outcome == .succeeded)
-    #expect(await memory.all().map(\.text) == [Self.lesson])
+    let fact = try #require(Orchestrator.siteLesson(request: "Öffne Canvas WU", opened: ["https://canvas.wu.ac.at"]))
+    #expect(await memory.all().map(\.text) == [fact])
 
     let planner = FakeReasoning(plan: PlannerTests.plan, modelId: "fast")
     let next = Harness(reasoning: FakeReasoning(plan: PlannerTests.plan), planner: planner, memory: memory)
     _ = await next.orchestrator.run(request: "canvas wu öffnen")
     let context = try #require(await planner.planContexts.first)
-    #expect(context.memories == [Self.lesson])
+    #expect(context.memories == [fact])
   }
 
   @Test func lessonIsDroppedWhenTheTaskFails() async throws {

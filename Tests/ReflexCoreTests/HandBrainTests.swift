@@ -35,7 +35,7 @@ struct HandBrainTests {
       postcondition: "Das Ende ist sichtbar.")
     let brain = FakeReasoning(plan: Plan(goal: "Notiz vorbereiten", steps: [first, second]))
     let h = Harness(decision: ScriptedDecision(supportsImages: true), reasoning: brain)
-    await h.decision.set(hand: [choice("a4"), choice("a4"), choice("a1")],
+    await h.decision.set(hand: [choice("needs_plan"), choice("a4"), choice("a1")],
       difficulty: .score(score: 1.8, confidence: 0.8, probabilities: [0: 0.05, 1: 0.1, 2: 0.85]))
     let result = await h.orchestrator.run(request: "Notiz vorbereiten und zum Ende scrollen")
     #expect(result.outcome == .succeeded)
