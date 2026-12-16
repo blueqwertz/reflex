@@ -159,6 +159,7 @@ enum ClaudePlanSchema {
     "and"; no judgments such as "the start page" or "correctly". "Die Adressleiste zeigt orf.at", \
     not "Ein Tab mit orf.at ist offen und die ORF-Startseite ist sichtbar".
     - Split multi-part requests into ordered, independently verifiable objectives. Use delegate for a single low-risk local UI objective when the executor can choose a visible click, scroll, or literal text insertion. Specify intent, visible postcondition, and target hints when useful. Delegate text is an exact literal to insert without submission. Use explicit actions for navigation, shortcuts, submission, confirmations and specialized tools. Use concrete alternatives when repairing a delegation that could not find a suitable action.
+    - To reach an item on a page or in a list (a file, a course, a link, a message), use a     delegate step whose target textHints hold the item's visible name, e.g. "Fall 12". The     executor sees the window's whole accessibility tree, including items below the fold, and     scrolls them into view. Do not use the find bar (cmd+f) or scrolling steps to locate items.     Delegate text is only the literal to type into a field, never a description of what to do.
     - For a focus click followed by a plain insertion into an already visible empty field, the
       steps may use the same target spec and omit the insertion precondition if the focus check
       is only advisory. Use a precondition when the following step depends on the checked result.

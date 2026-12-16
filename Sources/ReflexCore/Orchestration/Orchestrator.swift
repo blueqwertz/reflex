@@ -1074,6 +1074,9 @@ public actor Orchestrator {
       }
 
       actedBefore = true
+      if dispatched, !outcomeUnknown, step.action.kind == .type {
+        try await verifyTyping(step, target: target, app: app, window: observation.windowId)
+      }
       if dispatched, attempt == 1, let successor,
          let write = SpeculativeFieldWrite(step: step, successor: successor, target: target, before: observation) {
         switch try await speculate(write, after: step, app: app, window: observation.windowId) {
@@ -1326,6 +1329,12 @@ public actor Orchestrator {
   /// instead, so the reasoning model looks at the screen.
   static func mayRepeat(_ step: Step) -> Bool {
     guard step.risk != .irreversible else { return false }
+    // A second press on a download link downloads the file again ("Fall 12 (1).pdf").
+    let names = [step.target?.description ?? "", step.intent] + (step.target?.textHints ?? [])
+    if step.action.kind == .press,
+       names.contains(where: { $0.localizedCaseInsensitiveContains("download") || $0.localizedCaseInsensitiveContains("herunterlad") }) {
+      return false
+    }
     switch step.action.kind {
     case .type, .key, .menu, .openURL: return false
     default: return true
@@ -1339,6 +1348,39 @@ public actor Orchestrator {
 
   private var canUseImages: Bool {
     settings.sendScreenshots && deps.decision.capabilities.supportsImages
+  }
+
+  /// Key events sometimes do not reach a field although the click and the events were sent
+  /// (Chrome's find bar kept "export"). When the field's value is still exactly what it was, the
+  /// text is written through AX instead (replacing the value, as typing over a selection does),
+  /// and Return follows when the text asked to submit.
+  private func verifyTyping(_ step: Step, target: ResolvedTarget, app: AppRef, window: Int?) async throws {
+    guard case .element(_, let element) = target, SpeculativeFieldWrite.isWritableField(element),
+          let before = element.value, var text = step.action.text, !text.isEmpty else { return }
+    var submit = false
+    while let last = text.last, last == "\n" || last == "\r" || last == "⏎" {
+      text.removeLast()
+      submit = true
+    }
+    guard !text.isEmpty, !before.contains(text) else { return }
+    try await tracedWait(.milliseconds(150), stepId: step.id, reason: "type-readback")
+    let view = try await deps.perceiver.observe(app, includeScreenshot: false)
+    guard !view.blocked, let field = SpeculativeFieldWrite.sameField(as: element, in: view.snapshot),
+          field.value == before, let snapshotId = view.snapshot?.snapshotId else { return }
+    await logEntry(.postCheck, stepId: step.id, reason: "type-fallback",
+      detail: "field still shows \(StateComposer.quoted(before)); writing the text through AX")
+    do {
+      _ = try await dispatch(
+        ActionCommand(action: Action(kind: .setValue, value: text), app: app, windowId: window,
+          target: .element(snapshotId: snapshotId, element: field)),
+        stepId: step.id, phase: "type-fallback")
+      if submit {
+        _ = try await dispatch(ActionCommand(action: Action(kind: .key, keys: "return"), app: app, windowId: window,
+          target: .none), stepId: step.id, phase: "type-fallback")
+      }
+    } catch {
+      try Task.checkCancellation()
+    }
   }
 
   /// True when the element's center lies outside the window's frame (scrolled out of view).

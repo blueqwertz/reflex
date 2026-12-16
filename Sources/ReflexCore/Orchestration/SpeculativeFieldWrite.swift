@@ -63,11 +63,22 @@ struct SpeculativeFieldWrite {
     return matches.count == 1 ? matches.first : nil
   }
 
-  private static func isWritableField(_ field: DriverElement) -> Bool {
+  static func isWritableField(_ field: DriverElement) -> Bool {
     ["AXTextField", "AXTextArea", "AXSearchField"].contains(field.role)
       && field.subrole != "AXSecureTextField" && field.enabled != false && !field.valueTruncated
       && field.settableAttributes.contains(where: { $0 == "AXValue" || $0 == "Value" })
       && (field.identifier?.isEmpty == false || (field.label?.isEmpty == false && field.frame != nil))
+  }
+
+  /// The same field in a later snapshot: by identifier, else by role, label and frame.
+  static func sameField(as element: DriverElement, in snapshot: DriverSnapshotResult?) -> DriverElement? {
+    guard let snapshot else { return nil }
+    let matches = snapshot.elements.filter { candidate in
+      guard candidate.role == element.role else { return false }
+      if let id = element.identifier, !id.isEmpty { return candidate.identifier == id }
+      return candidate.label == element.label && candidate.frame == element.frame
+    }
+    return matches.count == 1 ? matches.first : nil
   }
 
   func field(in view: AppObservation, window: Int) -> Field? {

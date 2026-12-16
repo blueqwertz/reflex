@@ -251,3 +251,63 @@ actor ScrollingPerceiver: Perceiver {
   }
 }
 
+
+/// Chrome's find bar: key events were sent, but the field kept its old text.
+actor FindBarPerceiver: Perceiver {
+  let reflectsTyping: Bool
+  private var counter = 0
+
+  init(reflectsTyping: Bool) { self.reflectsTyping = reflectsTyping }
+  func frontmostApp() async -> AppRef? { notesApp }
+  func runningAppNames() async -> [String] { ["Notizen"] }
+
+  func observe(_ app: AppRef, includeScreenshot: Bool) async throws -> AppObservation {
+    counter += 1
+    let value = reflectsTyping && counter > 1 ? "Fall 12" : "export"
+    let snapshot = DriverSnapshotResult(
+      snapshotId: "s\(counter)", target: DriverTarget(pid: 400, windowId: 11), windowTitle: "Notizen",
+      elements: [
+        DriverElement(index: 0, role: "AXWindow", label: "Notizen", frame: DriverRect(x: 0, y: 0, width: 1000, height: 800)),
+        DriverElement(index: 1, parentIndex: 0, role: "AXTextArea", label: "Find", value: value,
+          frame: DriverRect(x: 800, y: 80, width: 180, height: 30), settableAttributes: ["AXValue", "AXFocused"]),
+      ])
+    return AppObservation(app: app, windowId: 11, windowTitle: "Notizen", snapshot: snapshot)
+  }
+}
+
+struct TypingFallbackTests {
+  private func run(_ perceiver: FindBarPerceiver, text: String) async -> (TaskResult, [ActionCommand]) {
+    let actuator = FakeActuator()
+    let decision = ScriptedDecision()
+    let orchestrator = Orchestrator(
+      dependencies: Orchestrator.Dependencies(
+        perceiver: perceiver, candidates: SimpleCandidates(), actuator: actuator, decision: decision,
+        presenter: RecordingPresenter(), ownPid: 1),
+      settings: ReflexSettings(), sleep: { _ in })
+    let step = Step(id: "s1", intent: "Fall 12 suchen", action: .type(text),
+      target: TargetSpec(description: "Find", roleHint: "AXTextArea"), postcondition: "Das Suchfeld zeigt Fall 12.")
+    let result = await orchestrator.run(plan: Plan(goal: "g", steps: [step]), request: "r")
+    return (result, await actuator.commands)
+  }
+
+  @Test(arguments: [false, true])
+  func unchangedFieldGetsTheTextThroughAX(submit: Bool) async {
+    let (result, commands) = await run(FindBarPerceiver(reflectsTyping: false), text: submit ? "Fall 12\n" : "Fall 12")
+    #expect(result.outcome == .succeeded)
+    #expect(commands.map(\.action.kind) == (submit ? [.type, .setValue, .key] : [.type, .setValue]))
+    #expect(commands[1].action.value == "Fall 12")
+  }
+
+  @Test func typedTextThatArrivedIsLeftAlone() async {
+    let (result, commands) = await run(FindBarPerceiver(reflectsTyping: true), text: "Fall 12")
+    #expect(result.outcome == .succeeded)
+    #expect(commands.map(\.action.kind) == [.type])
+  }
+
+  @Test func downloadPressesAreNotRepeated() {
+    let download = Step(id: "d", intent: "Datei herunterladen", action: .press,
+      target: TargetSpec(description: "Link Download Fall 12.pdf"), postcondition: "-")
+    #expect(!Orchestrator.mayRepeat(download))
+    #expect(Orchestrator.mayRepeat(pressNewNote()))
+  }
+}

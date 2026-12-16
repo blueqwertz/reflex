@@ -92,7 +92,12 @@ public actor LiveActuator: Actuator {
   static func map(_ failure: DriverClientFailure, earlierDispatched: Bool) -> ActuationError {
     switch failure {
     case .refused(let f):
-      return .refused(code: f.code.rawValue, message: f.message, mayHaveDispatched: f.mayHaveDispatched || earlierDispatched)
+      // kAXErrorInvalidUIElement from an AX action: the element went away during the call,
+      // usually because the action worked (a pressed link navigated). Treat as dispatched so
+      // the result is checked instead of reported as a failure.
+      let vanished = f.message?.contains("AXError -25202") == true
+      return .refused(code: f.code.rawValue, message: f.message,
+        mayHaveDispatched: f.mayHaveDispatched || earlierDispatched || vanished)
     case .exited: return .refused(code: "exited", message: "driver exited", mayHaveDispatched: true)
     case .timedOut: return .refused(code: "timedOut", message: "driver timed out", mayHaveDispatched: true)
     case .cancelled(let sent): return .refused(code: "cancelled", message: nil, mayHaveDispatched: sent || earlierDispatched)
