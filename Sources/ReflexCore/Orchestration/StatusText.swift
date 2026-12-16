@@ -10,6 +10,8 @@ public struct StatusText: Sendable {
 
   private func t(_ de: String, _ en: String) -> String { german ? de : en }
 
+  public var composing: String { t("Verfasse…", "Writing…") }
+  public var lookingUp: String { t("Schlage nach…", "Looking up…") }
   public var planning: String { t("Plane…", "Planning…") }
   public var rethinking: String { t("Denke neu nach", "Rethinking") }
   public var looking: String { t("Sehe nach", "Looking") }

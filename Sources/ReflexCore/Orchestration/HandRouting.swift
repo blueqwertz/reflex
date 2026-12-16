@@ -104,6 +104,7 @@ struct HandRouting {
         }
       }
       let literal = Self.literalText(of: step) ?? Self.quotedLiteral(step.intent)
+      let query = loop && literal == nil ? SearchInteraction.literal(in: step.intent) : nil
       for candidate in candidates?.candidates ?? [] {
         let element = candidate.element
         guard element.enabled != false, element.subrole != "AXSecureTextField" else { continue }
@@ -111,8 +112,11 @@ struct HandRouting {
         let target = TargetSpec(description: name, roleHint: element.role, textHints: [name])
         candidateIndex[options.count] = candidate.id
         add(.press, target: target)
+        if let query, SearchInteraction.searchField(element), (element.value ?? "").isEmpty, !element.valueTruncated {
+          add(.type(query), target: target, postcondition: "The main view shows search results for \(query), beyond autocomplete suggestions.")
+        }
         if let literal, !literal.isEmpty, !literal.contains(where: { $0.isNewline || $0 == "⏎" }),
-           ["AXTextField", "AXTextArea", "AXSearchField"].contains(element.role) {
+           Self.textInputRoles.contains(element.role) {
           add(.type(literal), target: target)
         }
         // Jev may let the AI model write the text a field needs (a reply, a summary); the

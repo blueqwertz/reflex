@@ -65,7 +65,7 @@ extension AppController {
       return
     }
     presenter.resume()
-    presenter.show(AgentStatus(phase: .planning, activity: StatusText(language: settings.language).planning, target: label, mind: .system2))
+    presenter.show(AgentStatus(phase: .checking, activity: StatusText(language: settings.language).looking, target: label, mind: .system1))
     let generation = taskGeneration
     currentTask = Task { [weak self] in
       let result = await body(orchestrator)

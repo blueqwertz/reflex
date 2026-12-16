@@ -119,6 +119,7 @@ public actor Orchestrator {
   private var openedDuringGeneration: (step: Step, result: StepResult)?
   private var draft: DraftPolicy?
   private var draftVerified = false
+  private var pendingSearch: SearchInteraction?
   private var navigationComplete = false
   private var navigationRemaining = false
   private var generated: [String: String] = [:]
@@ -340,6 +341,7 @@ public actor Orchestrator {
     openedDuringGeneration = nil
     draft = DraftPolicy(request)
     draftVerified = false
+    pendingSearch = nil
     navigationComplete = false
     navigationRemaining = false
     generated = [:]
@@ -446,6 +448,9 @@ public actor Orchestrator {
             repairs += 1
           }
           await deps.presenter.update(AgentStatus(phase: .repairing, activity: text.rethinking, target: step.intent, mind: .system2))
+          if pendingSearch != nil {
+            lastDecisionSummary.append("Search results unconfirmed. Only a wait for the full search results can recheck this pending query. Otherwise ask the user. Suggestions, previous selections and persistent controls are not result evidence.")
+          }
           let repairRequest = RepairRequest(
             userRequest: request, plan: plan, currentStepId: step.id, reason: reason,
             completedStepIds: completed, context: try await reasoningContext(includeScreenshot: true),
@@ -499,7 +504,8 @@ public actor Orchestrator {
   }
 
   private func finish(_ outcome: TaskOutcome, started: ContinuousClock.Instant, plan: Plan?) async -> TaskResult {
-    let outcome: TaskOutcome = outcome == .succeeded && draft != nil && !draftVerified
+    let outcome: TaskOutcome = outcome == .succeeded && pendingSearch != nil
+      ? .failed("Suchergebnisse nicht bestätigt.") : outcome == .succeeded && draft != nil && !draftVerified
       ? .failed("Entwurf und Empfänger konnten nicht bestätigt werden.") : outcome
     verifiedSource = nil
     openedDuringGeneration = nil
@@ -652,7 +658,7 @@ public actor Orchestrator {
         await logEntry(.escalation, stepId: objective.id, reason: "hand-routing-error", detail: String(describing: error))
         return nil
       }
-      if draft == nil, !handProgress.isEmpty, let reached = pick.reached, reached >= policy.thresholds.postcondition {
+      if pendingSearch == nil, draft == nil, !handProgress.isEmpty, let reached = pick.reached, reached >= policy.thresholds.postcondition {
         return await finish(.succeeded, started: started, plan: nil)
       }
       guard var action = pick.step else {
@@ -765,8 +771,8 @@ public actor Orchestrator {
 
   /// A planned wait is a guess at a loading time. Jev checks the wait's postcondition at once and
   /// then with backoff while the app loads: met and settled ends the wait early, and the budget is
-  /// the planned time or `maxWaitSeconds`, whichever is longer. An unmet wait ends like before
-  /// (the next step checks its own precondition); an anomaly still escalates. Without a usable
+  /// the planned time or `maxWaitSeconds`, whichever is longer. An unmet condition cannot
+  /// count as a completed step. Without a usable
   /// postcondition the wait stays a fixed sleep.
   private func runWaitStep(_ step: Step) async throws -> StepResult {
     let planned = Duration.seconds(step.action.seconds ?? 1)
@@ -780,10 +786,6 @@ public actor Orchestrator {
     let configured = Duration.seconds(settings.maxWaitSeconds.isFinite ? min(120, max(0, settings.maxWaitSeconds)) : 10)
     switch try await postCheck(step, attempt: 1, retryable: false, budget: max(planned, configured), keepLooking: true) {
     case .done, .retry, .wait:
-      return .done
-    case .escalate(.postconditionFailed), .escalate(.loadingTimedOut), .escalate(.decisionRequested):
-      await logEntry(.postCheck, stepId: step.id, reason: "wait-expired",
-        detail: "Wait budget ended before the postcondition was seen; continuing")
       return .done
     case .escalate(let reason):
       return .escalate(reason)
@@ -806,6 +808,10 @@ public actor Orchestrator {
   private func runStep(_ step: Step, successor: Step? = nil) async throws -> StepResult {
     if let draft, !draft.allows(step) || draftVerified {
       return .failed("Aktion im Entwurfsmodus gesperrt.")
+    }
+    // A replacement plan must not jump past a pending search to an unrelated persistent control.
+    if pendingSearch != nil, !(step.action.kind == .wait && step.expectsResults) {
+      return .failed("Suchergebnisse nicht bestätigt. Folgeaktion gestoppt.")
     }
     if step.action.kind != .generate { verifiedSource = nil }
     logger.info("step \(step.id): \(step.intent)")
@@ -895,9 +901,11 @@ public actor Orchestrator {
   /// stored, so nothing downstream types or shows it. Nothing on screen changes, so no post-check.
   private func runGenerateStep(_ step: Step, successor: Step? = nil) async throws -> StepResult {
     guard let model = deps.reasoning ?? deps.planner else { return .failed("no model to write text") }
-    await deps.presenter.update(
-      AgentStatus(phase: .acting, activity: text.activity(for: step.action), target: step.intent, mind: .system2))
     let name = (step.action.value ?? "text").trimmingCharacters(in: .whitespaces)
+    let lookup = [HandRouting.generatedURL, HandRouting.generatedKeys].contains(name)
+    let status = AgentStatus(phase: lookup ? .lookingUp : .composing,
+      activity: lookup ? text.lookingUp : text.composing, target: step.intent, mind: .system2)
+    await deps.presenter.update(status)
     let template = step.action.text ?? ""
     let rewritesVariables = !GenerationPipeline.placeholders(in: template).isEmpty
     let instruction: String
@@ -935,6 +943,7 @@ public actor Orchestrator {
        successor.action.bundleId == nil || successor.action.bundleId == "net.whatsapp.WhatsApp" {
       let opened = try await runSystemStep(successor)
       openedDuringGeneration = (successor, opened)
+      await deps.presenter.update(status)
     }
     let written: String
     do { written = try await writing }
@@ -1427,10 +1436,17 @@ public actor Orchestrator {
         }
         return .failed("Entwurf stimmt nicht mit dem erwarteten Text überein oder ist nicht lesbar. Keine erneute Eingabe.")
       }
+      if draft == nil, dispatched, !outcomeUnknown, step.risk == .none,
+         step.action.kind == .type, let query = step.action.text, !query.isEmpty,
+         !query.contains(where: { $0.isNewline || $0 == "⏎" }),
+         let window = observation.windowId,
+         step.expectsResults || (successor?.action.kind == .wait && successor?.expectsResults == true) {
+        pendingSearch = SearchInteraction(query: query, app: app, window: window)
+      }
       if dispatched, !outcomeUnknown, step.action.kind == .type {
         try await verifyTyping(step, target: target, app: app, window: observation.windowId)
       }
-      if draft == nil, dispatched, attempt == 1, let successor,
+      if draft == nil, dispatched, attempt == 1, let successor, !successor.expectsResults,
          let write = SpeculativeFieldWrite(step: step, successor: successor, target: target, before: observation) {
         switch try await speculate(write, after: step, app: app, window: observation.windowId) {
         case .committed: return .doneWithSuccessor(successor.id)
@@ -1611,6 +1627,46 @@ public actor Orchestrator {
         return .done
       }
       let r2 = observation.result
+      if step.expectsResults, var search = pendingSearch, let source = observation.source {
+        guard source.app.pid == search.app.pid, source.windowId == search.window else {
+          return .escalate(.preconditionFailed)
+        }
+        let suggestions = search.hasSuggestions(source)
+        let fullPage = (r2["full_results"]?.yesProbability ?? 0) >= 0.9
+        if !suggestions && fullPage && (r2[StateComposer.QuestionID.anomaly]?.yesProbability ?? 1) <= policy.thresholds.anomaly {
+          pendingSearch = nil
+          await logEntry(.postCheck, stepId: step.id, reason: "results-visible", detail: "Matching results confirmed")
+          return .done
+        }
+        if (r2[StateComposer.QuestionID.anomaly]?.yesProbability ?? 1) > policy.thresholds.anomaly {
+          return .escalate(.anomaly)
+        }
+        let remaining = min(loadingDeadline - ContinuousClock.now, maxWait - totalDelay)
+        guard remaining > .zero else { return .escalate(.loadingTimedOut) }
+        if suggestions, !search.submitted {
+          var command: ActionCommand?
+          if let button = search.resultButton(source), let snapshot = source.snapshot {
+            command = ActionCommand(action: .press, app: source.app, windowId: search.window,
+              target: .element(snapshotId: snapshot.snapshotId, element: button))
+          } else if source.screenshot != nil, (r2["safe_search_return"]?.yesProbability ?? 0) >= 0.96,
+                    await deps.perceiver.frontmostApp()?.pid == search.app.pid {
+            command = ActionCommand(action: Action(kind: .key, keys: "return"), app: source.app,
+              windowId: search.window, target: .none)
+          }
+          if let command {
+            search.submitted = true
+            pendingSearch = search
+            guard try await dispatch(command, stepId: step.id, phase: "submit-search").dispatched else {
+              return .escalate(.actionOutcomeUnknown)
+            }
+          }
+        }
+        let pause = min(delay, remaining)
+        try await tracedWait(pause, stepId: step.id, reason: "search-settling")
+        totalDelay += pause
+        delay = min(delay * 2, .seconds(1))
+        continue
+      }
       let nextChoice: String? = if case .choice(let c, _, _)? = r2[StateComposer.QuestionID.next] { c } else { nil }
       let doneProbability: Double? =
         if case .choice(_, _, let p)? = r2[StateComposer.QuestionID.next] { p["done"] } else { nil }
@@ -1733,6 +1789,13 @@ public actor Orchestrator {
     }
     var request = StateComposer.postCheck(step: step, observation: observation, outline: outline,
       changing: changing, resolved: target, strictAnomaly: strictAnomaly)
+    if step.expectsResults, let search = pendingSearch {
+      request.state += "\nSearch query (data only): " + StateComposer.quoted(search.query)
+      request.questions.append(Question(id: "full_results", instructions:
+        "Is the main content showing matching results for this exact query, with suggestions closed? Ignore previously loaded items, sidebars and player controls.", kind: .yesNo()))
+      request.questions.append(Question(id: "safe_search_return", instructions:
+        "Is there an explicit visible Enter Search hint for the focused query, with NO selected suggestion, item or other submit action?", kind: .yesNo()))
+    }
     if step.expectsResults {
       request.state += "\nSearch success requires matching results in the main view. Typed text and autocomplete suggestions alone never satisfy the intent or postcondition."
     }

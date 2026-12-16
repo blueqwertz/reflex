@@ -46,14 +46,15 @@ public final class StatusPillModel {
   }
 
   private func updateThinking() {
-    let phase: AgentPhase? = status.phase == .planning || status.phase == .repairing ? status.phase : nil
+    let phase: AgentPhase? = [.planning, .repairing, .composing, .lookingUp].contains(status.phase) ? status.phase : nil
     guard phase != thinkingPhase else { return }
     thinkingPhase = phase
     thinkingTask?.cancel()
     thinkingTask = nil
     thinkingWord = nil
     guard let phase else { return }
-    let words = ThinkingWords.list(repairing: phase == .repairing, german: german)
+    let words = ThinkingWords.list(phase: phase, german: german)
+    thinkingWord = words.first
     // The first word is the plain one ("Plane…"), then a shuffled round of the others.
     thinkingTask = Task { [weak self] in
       var order = words.dropFirst().shuffled()
@@ -69,8 +70,16 @@ public final class StatusPillModel {
 
 /// Words the pill cycles through while a model thinks.
 enum ThinkingWords {
-  static func list(repairing: Bool, german: Bool) -> [String] {
-    switch (repairing, german) {
+  static func list(phase: AgentPhase, german: Bool) -> [String] {
+    if phase == .composing {
+      return german ? ["Verfasse…", "Formuliere…", "Schreibe…", "Feile am Text…"]
+        : ["Writing…", "Composing…", "Drafting…", "Refining the wording…"]
+    }
+    if phase == .lookingUp {
+      return german ? ["Schlage nach…", "Ermittle…", "Prüfe Angaben…"]
+        : ["Looking up…", "Finding…", "Checking details…"]
+    }
+    return switch (phase == .repairing, german) {
     case (false, true):
       ["Plane…", "Überlege…", "Denke nach…", "Wäge ab…", "Sortiere Schritte…", "Tüftle…",
        "Kombiniere…", "Grüble…", "Lege mir das zurecht…", "Sehe mir das an…", "Fädle ein…"]
@@ -231,7 +240,7 @@ struct StatusPillView: View {
   /// radius 20 is a capsule, so the same shape grows into the answer card.
   private var header: some View {
     HStack(spacing: 10) {
-      PulsingDot(color: color(model.dot), pulsing: model.dot == .acting || model.dot == .thinking)
+      PulsingDot(color: color(model.dot), pulsing: model.dot == .acting || model.dot == .thinking || model.dot == .composing)
 
       Text(line)
         .font(.system(size: 13, weight: .medium))
@@ -248,10 +257,10 @@ struct StatusPillView: View {
       if model.showMindBadge, model.confirmPrompt == nil, let mind = model.status.mind {
         Text(mind.rawValue)
           .font(.system(size: 10, weight: .semibold, design: .monospaced))
-          .foregroundStyle(.white.opacity(0.55))
+          .foregroundStyle(model.dot == .composing ? Color.cyan : Color.white.opacity(0.55))
           .contentTransition(.numericText())
           .animation(.smooth, value: mind)
-          .help(mind == .system2 ? "System 2 (Planen)" : "System 1 (Sehen und Handeln)")
+          .help(mind == .system2 ? "System 2 · " + model.status.activity : "System 1 (Sehen und Handeln)")
           .transition(.blurReplace)
       }
 
@@ -276,6 +285,7 @@ struct StatusPillView: View {
   private func color(_ dot: StatusDot) -> Color {
     switch dot {
     case .acting: .orange
+    case .composing: .cyan
     case .thinking: .purple
     case .waiting: .yellow
     case .error: .red

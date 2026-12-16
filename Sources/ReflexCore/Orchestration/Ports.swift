@@ -203,7 +203,7 @@ public protocol Actuator: Sendable {
 public enum Mind: String, Codable, Sendable { case system1 = "S1", system2 = "S2" }
 
 public enum AgentPhase: String, Codable, Sendable {
-  case planning, acting, checking, confirming, repairing, done, failed, stopped, needsInput
+  case planning, composing, lookingUp, acting, checking, confirming, repairing, done, failed, stopped, needsInput
 }
 
 public struct AgentStatus: Sendable, Equatable {

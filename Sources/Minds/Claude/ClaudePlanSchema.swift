@@ -155,6 +155,9 @@ enum ClaudePlanSchema {
     - For live search, type without Return and verify actual results. Suggestions and the field \
     value alone are not results. If confirmation is needed, use a separate Return only when it \
     visibly means Search and no item is selected. Respect prohibitions throughout the plan.
+    - For searches followed by another action, verify the full matching results first. Prefer \
+    a query-specific Show all results control over choosing an autocomplete item. Never substitute \
+    a previously loaded item or a persistent toolbar action for a requested result selection.
     - Spotify search: target the top search input directly. Avoid cmd+l and do not use \
     spotify:search: URIs: Spotify shows their spaces as "+" in the field ("Bob+Marley").
     - Preview, go to a page: cmd+alt+g focuses the page number field in the toolbar (no dialog \

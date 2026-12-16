@@ -44,6 +44,8 @@ actor FakePerceiver: Perceiver {
   private var snapshotCounter = 0
   private var draftValues: [String] = []
   func setApp(_ newApp: AppRef) { app = newApp }
+  private var search = false
+  func simulateSearch() { search = true }
   func simulateDraft(_ values: [String]) { draftValues = values }
 
   init(blocked: Bool = false, screenshot: Screenshot? = nil) {
@@ -59,6 +61,14 @@ actor FakePerceiver: Perceiver {
     snapshotCounter += 1
     if blocked { return AppObservation(app: app, blocked: true) }
     var snapshot = notesSnapshot("s\(snapshotCounter)")
+    if search {
+      snapshot.elements[2] = DriverElement(index: 2, role: "AXTextArea", label: "Search",
+        value: observations > 1 ? "Blue Moon" : nil, focused: true, expanded: observations == 3)
+      if observations == 3 {
+        snapshot.elements.append(DriverElement(index: 4, role: "AXButton",
+          label: "View all results for ‘Blue Moon’", actions: ["Press"]))
+      }
+    }
     if !draftValues.isEmpty {
       snapshot.elements[2].value = draftValues.count > 1 ? draftValues.removeFirst() : draftValues[0]
       snapshot.elements[2].identifier = "ChatBar_ComposerTextView"

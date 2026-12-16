@@ -110,6 +110,6 @@ enum StateVerifier {
 extension Step {
   var expectsResults: Bool {
     let words = postcondition.lowercased()
-    return ["suchergebnis", "treffer", "search results", "matching results", "result list"].contains(where: words.contains)
+    return ["suchergebnis", "treffer", "ergebnisliste", "search results", "matching results", "result list", "results page"].contains(where: words.contains)
   }
 }

@@ -158,12 +158,24 @@ public actor LiveActuator: Actuator {
     // A hidden app has no window to work in: show it without activating it.
     if running.isHidden { running.unhide() }
     // Wait (≤ 5 s) until it has a window (and is frontmost when asked), so the next step can see it.
-    let pid = Int(running.processIdentifier)
+    // Launchers/updaters can exit and hand the window to a different process.
+    // Rebind only to the same bundle at the same installation path.
+    let identity = running.bundleIdentifier ?? Bundle(url: url)?.bundleIdentifier
+    var owner = running
     for _ in 0..<50 {
-      if running.isActive || !activate, running.isFinishedLaunching, WindowLocator.mainWindow(pid: pid) != nil { break }
+      if !owner.isTerminated, owner.isActive || !activate, owner.isFinishedLaunching,
+         WindowLocator.mainWindow(pid: Int(owner.processIdentifier)) != nil { break }
+      if let identity, let replacement = NSRunningApplication.runningApplications(withBundleIdentifier: identity).first(where: {
+        !$0.isTerminated && $0.processIdentifier != owner.processIdentifier &&
+          $0.bundleURL?.standardizedFileURL == url.standardizedFileURL && ($0.isActive || !activate) &&
+          $0.isFinishedLaunching && WindowLocator.mainWindow(pid: Int($0.processIdentifier)) != nil
+      }) {
+        owner = replacement
+        break
+      }
       try await Task.sleep(for: .milliseconds(100))
     }
-    return AppRef(pid: pid, bundleId: running.bundleIdentifier, name: running.localizedName)
+    return AppRef(pid: Int(owner.processIdentifier), bundleId: owner.bundleIdentifier, name: owner.localizedName)
   }
 
   @MainActor
