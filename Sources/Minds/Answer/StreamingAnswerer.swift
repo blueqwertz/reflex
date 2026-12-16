@@ -1,4 +1,7 @@
 import Foundation
+#if canImport(FoundationNetworking)
+import FoundationNetworking
+#endif
 import ReflexCore
 
 /// Direct answers for requests that need no action on the Mac ("Wie wird das Wetter morgen?"),
