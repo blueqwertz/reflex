@@ -421,8 +421,8 @@ public actor Orchestrator {
     stats.durationSeconds = Double(elapsed.components.seconds) + Double(elapsed.components.attoseconds) / 1e18
     stats.succeeded = outcome == .succeeded
     stats.outcome = outcome.label
-    await logEntry(.task, detail: outcome.label, stats: stats)
     let noted = await saveNotes(outcome)
+    await logEntry(.task, detail: outcome.label, stats: stats)
     let status: AgentStatus =
       switch outcome {
       case .succeeded: AgentStatus(phase: .done, activity: text.done, target: noted > 0 ? text.remembered : nil)
@@ -919,7 +919,7 @@ public actor Orchestrator {
       return .sequential
     } catch {
       try Task.checkCancellation()
-      return try await restore(write, app: app, window: window)
+      return try await restore(write, app: app, window: window, acceptUnchanged: false)
     }
     let result = try? await check
     try Task.checkCancellation()
@@ -937,12 +937,12 @@ public actor Orchestrator {
     return try await restore(write, app: app, window: window)
   }
 
-  private func restore(_ write: SpeculativeFieldWrite, app: AppRef, window: Int) async throws
+  private func restore(_ write: SpeculativeFieldWrite, app: AppRef, window: Int, acceptUnchanged: Bool = true) async throws
     -> SpeculativeFieldWrite.Outcome {
     do {
       let view = try await deps.perceiver.observe(app, includeScreenshot: false)
       guard let field = write.field(in: view, window: window) else { return .unknown }
-      if field.value == write.original { return .sequential }
+      if field.value == write.original { return acceptUnchanged ? .sequential : .unknown }
       guard field.value == write.action.value else { return .unknown }
       let report = try await dispatch(
         ActionCommand(action: Action(kind: .setValue, value: write.original), app: app, windowId: window, target: field.target),
