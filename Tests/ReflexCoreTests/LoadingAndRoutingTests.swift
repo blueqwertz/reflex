@@ -72,6 +72,48 @@ struct LoadingAndRoutingTests {
     #expect(await decision.requests.allSatisfy { !$0.questions.contains { $0.id == "box" } })
   }
 
+  @Test(arguments: [true, false])
+  func waitingForAMissingTargetStopsWhenNothingChanges(ambiguous: Bool) async throws {
+    let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let log = DecisionLog(directory: directory)
+    let decision = ScriptedDecision(supportsImages: true)
+    await decision.set(grounding: ambiguous
+      ? .choice(choice: "e1", confidence: 0.4, probabilities: ["e1": 0.4, "e2": 0.35, "none": 0.1])
+      : .choice(choice: "none", confidence: 0.96, probabilities: ["none": 0.96]))
+    await decision.set(precondition: 0.6)
+    await decision.set(box: .box(NormalizedBox(top: 0.1, bottom: 0.2, left: 0.5, right: 0.6), confidence: 0.9))
+    var step = pressNewNote()
+    step.precondition = "Die Notizliste ist sichtbar."
+    let h = Harness(perceiver: FakePerceiver(screenshot: shot), decision: decision, log: log)
+    let result = await h.orchestrator.run(plan: Plan(goal: "g", steps: [step]), request: "r")
+    await log.close()
+    #expect(result.outcome == .succeeded)
+    let waits = try events(directory).filter { $0.kind == .wait && $0.reason == "target-missing" }
+    // Ambiguous candidates are not waited for; an unlisted target once, then the view is unchanged.
+    #expect(waits.count == (ambiguous ? 0 : 1))
+  }
+
+  @Test func delegatedInstructionTextIsNeverTyped() async {
+    let h = Harness()
+    let step = Step(id: "d", intent: "Den neuesten Beitrag anklicken",
+      action: Action(kind: .delegate, text: "Auf der Startseite die oberste Schlagzeile anklicken, sodass sich der Artikel öffnet."),
+      target: TargetSpec(description: "Die oberste Schlagzeile", roleHint: "AXLink", textHints: ["Neue Notiz"]),
+      postcondition: "Ein Artikel ist offen.")
+    await h.decision.set(hand: [
+      .choice(choice: "a1", confidence: 0.5, probabilities: ["a1": 0.5, "a0": 0.2, HandRouting.deferLabel: 0.3])
+    ])
+    let result = await h.orchestrator.run(plan: Plan(goal: "g", steps: [step]), request: "r")
+    #expect(result.outcome == .succeeded)
+    #expect(await h.actuator.commands.map(\.action.kind) == [.press])
+    let routing = await h.decision.requests.first { $0.questions.contains { $0.id == HandRouting.choiceID } }
+    guard case .choice(let options)? = routing?.questions.first?.kind else {
+      Issue.record("Expected a choice")
+      return
+    }
+    #expect(!options.contains { $0.description?.hasPrefix("type") == true })
+  }
+
   @Test func weakBoxForAnUnlistedTargetIsNotClicked() async {
     let decision = ScriptedDecision(supportsImages: true)
     await decision.set(grounding: .choice(choice: "none", confidence: 0.96, probabilities: ["none": 0.96]))

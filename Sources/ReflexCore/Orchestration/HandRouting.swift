@@ -41,7 +41,7 @@ struct HandRouting {
           add(Action(kind: .scroll, direction: direction))
         }
       }
-      let literal = step.action.text ?? Self.quotedLiteral(step.intent)
+      let literal = Self.literalText(of: step) ?? Self.quotedLiteral(step.intent)
       for candidate in candidates?.candidates ?? [] {
         let element = candidate.element
         guard element.enabled != false, element.subrole != "AXSecureTextField" else { continue }
@@ -62,7 +62,7 @@ struct HandRouting {
     if let target = step.target, observation?.blocked == false {
       abstractIndex = options.count
       add(.press, target: target)
-      if let literal = step.action.text, !literal.isEmpty,
+      if let literal = Self.literalText(of: step), !literal.isEmpty,
          !literal.contains(where: { $0.isNewline || $0 == "⏎" }) {
         add(.type(literal), target: target)
       }
@@ -144,6 +144,21 @@ struct HandRouting {
     // The model's own pick stays when merging changes nothing.
     if sums == probabilities { return .choice(choice: choice, confidence: confidence, probabilities: probabilities) }
     return .choice(choice: top.key, confidence: top.value, probabilities: sums)
+  }
+
+  static let textInputRoles: Set<String> = ["AXTextField", "AXTextArea", "AXSearchField", "AXComboBox"]
+
+  /// The text a delegated step may insert. Planners sometimes put the instruction itself into
+  /// `text` ("Auf der Startseite die oberste Schlagzeile anklicken…"); that must never be typed.
+  /// It counts as a literal only when the target is a text input or the intent is about entering
+  /// text.
+  static func literalText(of step: Step) -> String? {
+    guard let text = step.action.text, !text.isEmpty else { return nil }
+    if step.action.kind != .delegate { return text }
+    if let role = step.target?.roleHint, textInputRoles.contains(role) { return text }
+    let intent = step.intent.lowercased()
+    let typing = ["eingeb", "eintipp", "tipp", "schreib", "such", "ausfüll", "type", "enter ", "write", "search", "fill"]
+    return typing.contains { intent.contains($0) } ? text : nil
   }
 
   static func matches(_ name: String, hints: [String]) -> Bool {

@@ -532,7 +532,7 @@ public actor Orchestrator {
       // target is unreachable. Ground it directly (element, then box) unless Jev wants a plan.
       if let target = step.target, (lastHandDefer ?? 0) < Self.handDeferForPlan {
         let direct = Step(
-          id: step.id, intent: step.intent, action: step.action.text.map { .type($0) } ?? .press, target: target,
+          id: step.id, intent: step.intent, action: HandRouting.literalText(of: step).map { .type($0) } ?? .press, target: target,
           precondition: step.precondition, postcondition: step.postcondition, risk: step.risk)
         await logEntry(.escalation, stepId: step.id, reason: "hand-direct",
           detail: "uncertain action choice; grounding the planned target")
@@ -835,6 +835,9 @@ public actor Orchestrator {
     // Time spent waiting for a target that is not listed yet while the screen is not ready.
     var targetWait: Duration = .zero
     var targetDelay = Duration.milliseconds(300)
+    // What the window showed at the last wait for a missing target: an unchanged view is not
+    // loading any more, so waiting longer would not bring the target.
+    var missingView: [String]?
     let targetBudget = Duration.seconds(settings.maxWaitSeconds.isFinite ? min(120, max(0, settings.maxWaitSeconds)) : 10)
     // An earlier attempt acted and was judged unmet: its result may have appeared since.
     var actedBefore = false
@@ -889,7 +892,12 @@ public actor Orchestrator {
           // The target is not listed and the screen is not ready for the step (often still
           // loading): look again instead of clicking at a guessed position.
           let ready = r1[StateComposer.QuestionID.precondition]?.yesProbability ?? 1
-          if !axThin, ready < Self.boxPrecondition, targetWait < targetBudget {
+          let view = outline + (candidates?.candidates.map(\.label) ?? [])
+          // Only when Jev says the target is not listed: several similar candidates (ambiguous
+          // or unsure) are a grounding problem that waiting does not solve.
+          if !axThin, reason == .noMatchingElement, ready < Self.boxPrecondition,
+             targetWait < targetBudget, view != missingView {
+            missingView = view
             let interval = min(targetDelay, targetBudget - targetWait)
             try await tracedWait(interval, stepId: step.id, reason: "target-missing")
             targetWait += interval

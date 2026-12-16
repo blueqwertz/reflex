@@ -37,7 +37,7 @@ enum ClaudePlanSchema {
     ),
     "bundleId": nullable(string("open_app: bundle identifier, e.g. com.apple.Notes.")),
     "appName": nullable(string("open_app: display name when the bundle id is unknown.")),
-    "text": nullable(string("type: the text to insert; a trailing \\n presses Return after it (submits a search or address bar); \\n inside starts a new line; may contain {{name}} of a generate step. generate: the instruction for the AI model, e.g. \"Fasse den Artikel in drei Sätzen zusammen\". show: the text to show, usually {{name}}. terminal: the goal, in the user's words.")),
+    "text": nullable(string("type: the text to insert; a trailing \\n presses Return after it (submits a search or address bar); \\n inside starts a new line; may contain {{name}} of a generate step. generate: the instruction for the AI model, e.g. \"Fasse den Artikel in drei Sätzen zusammen\". show: the text to show, usually {{name}}. terminal: the goal, in the user's words. delegate: only an exact literal to insert into a text field, never a description of what to do.")),
     "value": nullable(string("set_value: the new value, may contain {{name}}. generate: a short name for the result, e.g. summary. terminal: optional name for its summary when a later step uses it.")),
     "keys": nullable(string("key: chord such as cmd+n, return, cmd+shift+s.")),
     "path": nullable(["type": "array", "items": ["type": "string"], "description": "menu: menu path from the menu bar, e.g. [\"Ablage\", \"Neue Notiz\"], in the app's UI language."]),
