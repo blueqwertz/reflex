@@ -4,6 +4,8 @@ import Foundation
 /// stays as it is. A repeated low-confidence box for the same target, on a step that can be undone,
 /// gets one fresh screenshot and one more box; it is accepted only when both boxes agree and the
 /// second is itself confident enough. Repetition alone never confirms a box.
+/// A large box (a card or container) never takes this path: it gets a zoomed look instead
+/// (`BoxZoom`), because its centre is not a control to identify.
 public enum BoxRecheck {
   /// Lowest confidence a second look may have; below it the box is not even worth comparing.
   public static let floor = 0.4

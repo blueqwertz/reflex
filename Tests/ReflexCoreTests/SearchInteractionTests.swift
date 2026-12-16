@@ -3,6 +3,19 @@ import Testing
 @testable import ReflexCore
 
 struct SearchInteractionTests {
+  @Test func literalQueryNeedsIndependentTypingEvidenceAtModerateConfidence() {
+    var field = DriverElement(index: 3, role: "AXComboBox", label: "Search library")
+    field.focused = true
+    let typing = Step(id: "type", intent: "Search", action: .type("{{hand_text}}"),
+      target: TargetSpec(description: "Search library", roleHint: field.role), postcondition: "Results")
+    #expect(SearchInteraction.acceptsLiteralQuery(probability: 0.82, field: field, approvedTyping: typing))
+    #expect(!SearchInteraction.acceptsLiteralQuery(probability: 0.82, field: field, approvedTyping: nil))
+    field.label = "Search archive"
+    #expect(!SearchInteraction.acceptsLiteralQuery(probability: 0.82, field: field, approvedTyping: typing))
+    field.value = "existing"
+    #expect(!SearchInteraction.acceptsLiteralQuery(probability: 1, field: field, approvedTyping: nil))
+  }
+
   @Test func unquotedQueryIsAnOptionForSearchComboboxes() {
     let request = "starte spotify und spiele bob marley ab"
     #expect(SearchInteraction.literal(in: request) == "bob marley")

@@ -40,11 +40,16 @@ public enum SemanticQuery {
   }
 
   /// Contiguous word spans of `request`, shortest first, in request order, deduplicated by text.
-  /// Bounded by `maxWords` words per span and `maxSpans` spans in total.
+  /// Bounded by `maxWords` words per span and `maxSpans` spans in total. `excluding`: phrases a span
+  /// may not contain (diacritic- and case-insensitively), such as the app a request opens first:
+  /// that name is where the request starts, never what it searches for.
   public static func spans(
-    in request: String, maxWords: Int = defaultMaxWords, maxSpans: Int = defaultMaxSpans
+    in request: String, maxWords: Int = defaultMaxWords, maxSpans: Int = defaultMaxSpans,
+    excluding: [String] = []
   ) -> [QuerySpan] {
     let wordLimit = max(1, maxWords)
+    let banned = excluding.map { HandRouting.folded($0.trimmingCharacters(in: .whitespacesAndNewlines)) }
+      .filter { !$0.isEmpty }
     var words: [Range<String.Index>] = []
     request.enumerateSubstrings(in: request.startIndex..<request.endIndex, options: .byWords) { _, range, _, _ in
       words.append(range)
@@ -61,6 +66,8 @@ public enum SemanticQuery {
         }
         guard !crossesClause else { continue }
         let text = String(request[first..<last])
+        let folded = HandRouting.folded(text)
+        guard !banned.contains(where: { folded.contains($0) }) else { continue }
         guard seen.insert(text).inserted else { continue }
         candidates.append((text, first..<last, length))
       }

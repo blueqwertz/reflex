@@ -53,12 +53,11 @@ public enum StateComposer {
   static func header(_ observation: AppObservation, step: Step) -> [String] {
     var lines: [String] = []
     lines.append("App: \(observation.app.displayName)\(observation.app.bundleId.map { " (\($0))" } ?? "")")
+    // The window title is page context: a page's title says nothing about what a field holds.
     if let title = observation.windowTitle ?? observation.snapshot?.windowTitle, !title.isEmpty {
-      lines.append("Window: \(quoted(title))")
+      lines.append("Window title (page context, not the focused field's text): \(quoted(title))")
     }
-    if let focused = observation.focusedElement {
-      lines.append("Focused element: \(describe(focused))")
-    }
+    lines += FocusedField.lines(observation.focusedElement.map { FocusedField(element: $0) })
     lines.append("Current step: \(step.intent)")
     lines.append("Planned action: \(actionSummary(step.action))")
     if let target = step.target {
@@ -202,7 +201,7 @@ public enum StateComposer {
                          field: SpeculativeFieldWrite.Field, visualBox: Bool) -> DecisionRequest {
     var lines = header(observation, step: step)
     lines += ["The click has just happened. Verify its result: \(step.postcondition)",
-      "Intended field for the next step: \(describe(field.element))",
+      "Intended field for the next step: \(FocusedField(element: field.element).summary)",
       "AX focus on that field: \(field.element.focused.map(String.init) ?? "unknown")",
       "Next step: \(successor.intent)"]
     var questions = [Question(id: QuestionID.focus,

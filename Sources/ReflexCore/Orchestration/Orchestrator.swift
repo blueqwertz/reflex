@@ -125,6 +125,8 @@ public actor Orchestrator {
   private var navigationComplete = false
   private var navigationRemaining = false
   private var generated: [String: String] = [:]
+  /// A rewrite written ahead of its step while the app before it launches (`startEarlyWriting`).
+  private var earlyWriting: EarlyWriting?
   /// Earlier requests of the conversation this one builds on (see `ContextCarry`).
   private var earlier: [String] = []
   /// The last text shown in the pill during this task.
@@ -143,6 +145,8 @@ public actor Orchestrator {
   private var handObjective: String?
   /// Files Spotlight found for the request (searched once per request).
   private var handFiles: [URL]?
+  /// Apps this request's hand loop already opened: not offered to open again.
+  private var handOpened: [String] = []
   /// Web pages opened during this task (open_url steps that were confirmed).
   private var openedURLs: [String] = []
   /// Escalation reasons of the hand loop handing the request to a plan (not failures of a step).
@@ -192,7 +196,8 @@ public actor Orchestrator {
         return await finish(outcome, started: started, plan: nil)
       }
       let key = PlanCache.Key(request: request, bundleId: front?.bundleId)
-      if settings.planCache, let cache = deps.planCache, let cached = await cache.plan(for: key) {
+      if settings.planCache, let cache = deps.planCache, let cached = await cache.plan(for: key),
+         PlanCoverage.missingObjective(in: cached, request: request) == nil {
         logger.notice("plan from cache (\(cached.steps.count) steps)")
         await logEntry(.reasoning, reason: "plan-cache", detail: cached.goal)
         let result = await execute(plan: cached, request: request, started: started)
@@ -219,8 +224,41 @@ public actor Orchestrator {
         context.earlier.append("Already done for this request (do not repeat; plan only what is left): "
           + handProgress.joined(separator: "; "))
       }
-      let plan = try await planWithIndependentLaunch(request, context: context)
+      var plan = try await planWithIndependentLaunch(request, context: context)
       try plan.validate()
+      if let missing = PlanCoverage.missingObjective(in: plan, request: request) {
+        try Task.checkCancellation()
+        await logEntry(.reasoning, reason: "incomplete-plan", detail: "Only launch covered; missing: " + missing)
+        context = try await reasoningContext(includeScreenshot: settings.planScreenshot)
+        context.earlier.append("The previous plan only scheduled opening the app. Include concrete actions and a verifiable final state for: " + StateComposer.quoted(missing))
+        if !handProgress.isEmpty {
+          context.earlier.append("Already completed, do not repeat: " + handProgress.joined(separator: "; "))
+        }
+        if let opened = overlappedLaunch {
+          context.earlier.append("Already opened: " + opened.step.intent + ". Do not repeat.")
+        }
+        plan = try await makePlan(request: request, context: context)
+        try plan.validate()
+        if PlanCoverage.missingObjective(in: plan, request: request) != nil {
+          return await finish(.failed("Plan unvollständig. Offen: " + missing), started: started, plan: plan)
+        }
+        if let opened = overlappedLaunch, let first = plan.steps.first, first.action.kind == .openApp,
+           first.risk == .none, first.effectivePrecondition == nil,
+           first.action.bundleId.map({ $0 == currentApp?.bundleId }) ??
+             (first.action.appName?.caseInsensitiveCompare(opened.step.action.appName ?? "") == .orderedSame) {
+          overlappedLaunch = (first, opened.result)
+        } else {
+          overlappedLaunch = nil
+        }
+      }
+      // A planner may repeat an already verified launch despite the progress context.
+      if handProgress.count == 1, let opened = handOpened.first, let first = plan.steps.first,
+         first.action.kind == .openApp, first.risk == .none, first.effectivePrecondition == nil,
+         first.action.appName?.caseInsensitiveCompare(opened) == .orderedSame,
+         currentApp?.displayName.caseInsensitiveCompare(opened) == .orderedSame,
+         first.action.bundleId == nil || first.action.bundleId == currentApp?.bundleId {
+        overlappedLaunch = (first, .done)
+      }
       noteRequests = (plan.remember ?? []).filter { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
       let result = await execute(plan: plan, request: request, started: started)
       // Jev's own handover to the plan is not a fault of the plan.
@@ -395,6 +433,8 @@ public actor Orchestrator {
     var executed = 0
     var completed: [String] = []
     var dispatchedSuccessor: String?
+    // An early write that no step of this run consumes is cancelled when the run ends.
+    defer { earlyWriting?.task.cancel(); earlyWriting = nil }
     do {
       if currentApp == nil { currentApp = await deps.perceiver.frontmostApp() }
       while index < plan.steps.count {
@@ -409,6 +449,11 @@ public actor Orchestrator {
         } catch {
           return await finish(.failed(String(describing: error)), started: started, plan: plan)
         }
+        // An early write for a step the plan no longer reaches next is stale.
+        if let early = earlyWriting, early.stepId != step.id {
+          early.task.cancel()
+          earlyWriting = nil
+        }
         navigationRemaining = draft == nil && !RiskyRequest.matches(request) &&
           plan.steps[index...].allSatisfy { $0.risk == .none && [.press, .scroll, .wait, .openApp, .openURL].contains($0.action.kind) }
         isLastStep = index == plan.steps.count - 1
@@ -418,6 +463,10 @@ public actor Orchestrator {
         choiceEscalation = false
         let verifyingSpeculation = dispatchedSuccessor == step.id
         dispatchedSuccessor = nil
+        // The app launch before a rewrite runs alongside it (only when nothing ran ahead of it).
+        if !verifyingSpeculation, overlappedLaunch?.step != step, let successor {
+          await startEarlyWriting(successor, after: step)
+        }
         do {
           if let opened = overlappedLaunch, opened.step == step {
             overlappedLaunch = nil
@@ -429,7 +478,10 @@ public actor Orchestrator {
             default: result = .escalate(.actionOutcomeUnknown)
             }
           } else {
-            result = try await runStep(step, successor: successor)
+            // A write may overlap only a successor that is not the last step: the last launch must
+            // come to the front as usual, and that is decided for the step itself.
+            let beside = index + 2 < plan.steps.count ? successor : nil
+            result = try await runStep(step, successor: step.action.kind == .generate ? beside : successor)
           }
         } catch {
           try Task.checkCancellation()
@@ -564,7 +616,9 @@ public actor Orchestrator {
   }
 
   private func finish(_ outcome: TaskOutcome, started: ContinuousClock.Instant, plan: Plan?) async -> TaskResult {
-    let outcome: TaskOutcome = outcome == .succeeded && pendingSearch != nil
+    let missing = plan.flatMap { PlanCoverage.missingObjective(in: $0, request: stats.request) }
+    let outcome: TaskOutcome = outcome == .succeeded && missing != nil
+      ? .failed("Plan unvollständig. Offen: " + (missing ?? "")) : outcome == .succeeded && pendingSearch != nil
       ? .failed("Suchergebnisse nicht bestätigt.") : outcome == .succeeded && draft != nil && !draftVerified
       ? .failed("Entwurf und Empfänger konnten nicht bestätigt werden.") : outcome
     verifiedSource = nil
@@ -615,6 +669,18 @@ public actor Orchestrator {
     lastHandDefer = nil
     lastHandWhy = nil
     guard capabilities.supports(.choice([])) else { return HandPick() }
+    // First turn of a plain, explicit start of an installed app: opened before the app in front is
+    // observed (seconds of snapshot that cannot change the start). The prefetch of that app is stale.
+    if loop, initial, progress.isEmpty, draft == nil, pendingSearch == nil,
+       let name = HandRouting.explicitStart(in: stats.request, apps: await deps.perceiver.runningAppNames()),
+       let installed = deps.appInstalled, await installed(name) {
+      prefetchTask?.cancel()
+      prefetchTask = nil
+      prefetched = nil
+      await logEntry(.reasoning, stepId: step.id, reason: "hand-direct-start", detail: name)
+      return HandPick(step: Step(id: step.id, intent: "open \(name)", action: Action(kind: .openApp, appName: name),
+        postcondition: "\(name) has an open window."))
+    }
     await deps.presenter.update(AgentStatus(phase: .checking, activity: text.looking, target: step.intent, mind: .system1))
     var observation: AppObservation?
     if let app = await activeApp(), app.pid != deps.ownPid {
@@ -661,7 +727,7 @@ public actor Orchestrator {
       apps: await deps.perceiver.runningAppNames(), earlier: earlier, capabilities: capabilities, initial: initial,
       loop: loop, progress: progress, canGenerate: deps.reasoning != nil || deps.planner != nil,
       launchable: launchable, knownURLs: knownURLs, files: files, relevantCandidates: relevant,
-      userRequest: loop ? stats.request : nil)
+      userRequest: loop ? stats.request : nil, openedApps: loop ? handOpened : [])
     guard !routing.actions.isEmpty else { return HandPick() }
     let phase = loop ? (initial ? "route" : "hand") : "delegate"
     var decision = routing.request
@@ -675,11 +741,16 @@ public actor Orchestrator {
       !RiskyRequest.matches(step.intent) && capabilities.supports(.yesNo())
     var spans: [SemanticQuery.QuerySpan] = []
     if local, fields.count == 1, let label = fields.first?.label {
-      spans = SemanticQuery.spans(in: stats.request, maxSpans: min(40, capabilities.maxChoiceOptions - 1))
+      // The app a request opens first is where it starts, never the search term.
+      let started = HandRouting.firstAppName(in: stats.request).map { [$0] } ?? []
+      spans = SemanticQuery.spans(in: stats.request, maxSpans: min(40, capabilities.maxChoiceOptions - 1),
+        excluding: started)
       if let question = SemanticQuery.question(for: spans) {
         decision.questions.append(question)
+        // A search is an intermediate step toward the end result too (a request to play something
+        // needs its search first); it is not the end result itself.
         decision.questions.append(Question(id: "search_next", instructions:
-          "Is searching in the empty field \(StateComposer.quoted(label)) in this app definitely the correct next step? Answer no for playback controls, visible matching results, composing text, or any ambiguity.", kind: .yesNo()))
+          "Is searching in the empty field \(StateComposer.quoted(label)) in this app the correct next step toward the objective's end result (a search can be the intermediate step before playing, opening or showing the named item)? Answer no when matching results are already visible, when the text is to be composed rather than searched, when the field is not for this request, or when any part is ambiguous.", kind: .yesNo()))
       }
     }
     if local, !initial, observation?.screenshot != nil {
@@ -689,6 +760,12 @@ public actor Orchestrator {
     if local && !initial {
       decision.questions.append(Question(id: "hand_loading", instructions:
         "Is the current app still loading or transitioning, with the needed content not yet available?", kind: .yesNo()))
+    }
+    let launchOnly = loop && progress.count == 1 && handOpened.count == 1 &&
+      HandRouting.firstClause(stats.request) != stats.request
+    if launchOnly && capabilities.supports(.yesNo()) {
+      decision.questions.append(Question(id: "remaining_goal", instructions:
+        "Is there direct visible evidence for the requested outcome AFTER opening the app? The window, a selected item, a previous result or a title alone are insufficient. For playback require active playback of the requested content. Answer no if uncertain.", kind: .yesNo()))
     }
     let address = routing.actions.first { $0.action.url == "{{\(HandRouting.generatedURL)}}" }
     if local, initial, address != nil {
@@ -721,7 +798,8 @@ public actor Orchestrator {
     }
     let needsText = selected?.action.text == "{{\(HandRouting.generatedName)}}"
     if local, selected == nil || needsText, fields.count == 1, let field = fields.first, let label = field.label,
-       (result["search_next"]?.yesProbability ?? 0) >= 0.95,
+       SearchInteraction.acceptsLiteralQuery(probability: result["search_next"]?.yesProbability,
+         field: field, approvedTyping: needsText ? selected : nil),
        let query = SemanticQuery.decode(result[SemanticQuery.questionID], spans: spans),
        !query.contains("{{"), !query.contains("⏎"), query.rangeOfCharacter(from: .controlCharacters) == nil {
       selected = Step(id: step.id, intent: "Search for " + query, action: .type(query),
@@ -740,7 +818,9 @@ public actor Orchestrator {
     if loop, selected != nil, let app = observation?.app { currentApp = app }
     let view = [observation?.app.bundleId ?? "", observation?.windowTitle ?? ""]
       + (candidates?.candidates.map(\.label) ?? [])
-    return HandPick(step: selected, reached: routing.reached(result), ratedHard: routing.ratedHard(result),
+    let reached = launchOnly && (result["remaining_goal"]?.yesProbability ?? 0) < 0.97
+      ? 0 : routing.reached(result)
+    return HandPick(step: selected, reached: reached, ratedHard: routing.ratedHard(result),
       loading: (result["hand_loading"]?.yesProbability ?? 0) >= 0.8,
       elementCount: local ? observation?.snapshot?.elements.count : nil,
       view: view.joined(separator: "\u{1f}"))
@@ -759,6 +839,7 @@ public actor Orchestrator {
     var afterNavigation = false
     isLastStep = true
     handObjective = request
+    handOpened = []
     defer { handObjective = nil }
     if currentApp == nil { currentApp = await deps.perceiver.frontmostApp() }
     while true {
@@ -861,6 +942,13 @@ public actor Orchestrator {
         afterNavigation = [.openApp, .openURL, .press].contains(action.action.kind)
         stats.handSteps = (stats.handSteps ?? 0) + 1
         handProgress.append("\(action.intent): done")
+        if action.action.kind == .openApp, let app = action.action.appName {
+          handOpened.append(app)
+          // The request was only this start: the app has its window, nothing is left to observe or decide.
+          if pendingSearch == nil, HandRouting.isPlainStart(request, app: app) {
+            return await finish(.succeeded, started: started, plan: nil)
+          }
+        }
       case .declined:
         return await finish(.declined(stepId: action.id), started: started, plan: nil)
       case .failed(let why):
@@ -1038,6 +1126,9 @@ public actor Orchestrator {
   /// request, just the instruction and the results. Any other instruction gets the window's text
   /// (and a screenshot when allowed). A reply that is empty or says there is no content is not
   /// stored, so nothing downstream types or shows it. Nothing on screen changes, so no post-check.
+  /// The write may run beside the next step when `runsBesideWriting` allows it, and a rewrite may
+  /// already run during the app launch before it (`startEarlyWriting`). Either way the text is
+  /// awaited before it is used, and a source that is empty stops the step before the model.
   private func runGenerateStep(_ step: Step, successor: Step? = nil) async throws -> StepResult {
     guard let model = deps.reasoning ?? deps.planner else { return .failed("no model to write text") }
     let name = (step.action.value ?? "text").trimmingCharacters(in: .whitespaces)
@@ -1045,7 +1136,9 @@ public actor Orchestrator {
     let status = AgentStatus(phase: lookup ? .lookingUp : .composing,
       activity: lookup ? text.lookingUp : text.composing, target: step.intent, mind: .system2)
     await deps.presenter.update(status)
-    let template = step.action.text ?? ""
+    let raw = step.action.text ?? ""
+    let requestOnly = Self.requestOnlyInstruction(step, request: stats.request)
+    let template = requestOnly ?? raw
     let rewritesVariables = !GenerationPipeline.placeholders(in: template).isEmpty
     let instruction: String
     do {
@@ -1056,7 +1149,9 @@ public actor Orchestrator {
     let source = verifiedSource
     verifiedSource = nil
     let request: GenerationRequest
-    if rewritesVariables {
+    if requestOnly != nil {
+      request = GenerationRequest(instruction: instruction, userRequest: stats.request, locale: settings.language)
+    } else if rewritesVariables {
       request = GenerationRequest(instruction: instruction, userRequest: "", locale: settings.language)
     } else {
       guard let app = await activeApp() else { return .failed(text.noApp) }
@@ -1068,25 +1163,41 @@ public actor Orchestrator {
         observation = try await observe(app, includeScreenshot: canUseImages)
       }
       if observation.blocked { return .failed(text.blocked(app)) }
+      // Nothing to write from (no readable text, no picture): the model is not asked.
+      guard Self.hasSource(observation.snapshot, screenshot: observation.screenshot != nil) else {
+        return .failed("Keine Quelle für \(name): das Fenster hat keinen lesbaren Inhalt.")
+      }
       request = GenerationRequest(
         instruction: instruction, userRequest: stats.request, app: app.displayName,
         windowTitle: observation.windowTitle, content: Self.readableText(observation.snapshot),
         screenshot: observation.screenshot?.image, locale: settings.language)
     }
-    // The immutable source has been captured. Only overlap an explicitly requested, independent
-    // app launch. Join both operations before any recipient selection or text entry.
-    async let writing = generateText(request, model: model, stepId: step.id)
-    if let successor, draft != nil, successor.action.kind == .openApp, successor.risk == .none,
-       successor.precondition?.isEmpty != false, let appName = successor.action.appName,
-       appName.lowercased() == "whatsapp", stats.request.localizedCaseInsensitiveContains(appName),
-       successor.action.bundleId == nil || successor.action.bundleId == "net.whatsapp.WhatsApp" {
-      let opened = try await runSystemStep(successor)
-      overlappedLaunch = (successor, opened)
+    // The source is captured now, before anything runs that changes the app. The write runs in
+    // its own task; it is awaited before its text is used (and only then).
+    let writing = takeEarlyWriting(for: step, instruction: instruction)
+      ?? startWriting(request, model: model, stepId: step.id)
+    defer { writing.cancel() }
+    if let successor, Self.runsBesideWriting(successor, request: stats.request) {
+      // The same checks as in order (runStep keeps the draft, search and confirmation guards);
+      // only the timing changes. One successor at a time; its result waits in `overlappedLaunch`
+      // until its own step comes up.
+      let launched: StepResult
+      do {
+        launched = try await runStep(successor)
+      } catch {
+        try Task.checkCancellation()
+        lastDecisionSummary.append(String(describing: error))
+        launched = .escalate(.decisionRequested)
+      }
+      overlappedLaunch = (successor, launched)
       await deps.presenter.update(status)
     }
     let written: String
-    do { written = try await writing }
-    catch {
+    let output = await withTaskCancellationHandler(operation: { await writing.value }, onCancel: { writing.cancel() })
+    switch output {
+    case .success(let reply):
+      written = reply
+    case .failure(let error):
       try Task.checkCancellation()
       return .failed("Textgenerierung fehlgeschlagen: \(error)")
     }
@@ -1109,6 +1220,107 @@ public actor Orchestrator {
         "image": request.screenshot?.ref ?? "", "locale": request.locale]) {
       try await model.generate(request)
     }
+  }
+
+  // MARK: - Parallel writing
+
+  /// A rewrite written ahead of its step; used only for that step and that exact instruction.
+  private struct EarlyWriting {
+    let stepId: String
+    let instruction: String
+    let task: Task<Result<String, any Error>, Never>
+  }
+
+  /// Starts a write in its own task. The caller awaits `value` before the text is used.
+  private func startWriting(_ request: GenerationRequest, model: any ReasoningModel, stepId: String)
+    -> Task<Result<String, any Error>, Never> {
+    Task { await self.writeResult(request, model: model, stepId: stepId) }
+  }
+
+  private func writeResult(_ request: GenerationRequest, model: any ReasoningModel, stepId: String)
+    async -> Result<String, any Error> {
+    do {
+      return .success(try await generateText(request, model: model, stepId: stepId))
+    } catch {
+      return .failure(error)
+    }
+  }
+
+  /// An explicit planner declaration lets original prose start without reading the
+  /// destination. A source-dependent request always keeps its observation barrier.
+  static func requestOnlyInstruction(_ step: Step, request: String) -> String? {
+    let prefix = "[REQUEST_ONLY]"
+    guard step.action.kind == .generate, let raw = step.action.text, raw.hasPrefix(prefix),
+          !raw.contains("{{"), step.effectivePrecondition == nil else { return nil }
+    let instruction = String(raw.dropFirst(prefix.count)).trimmingCharacters(in: .whitespacesAndNewlines)
+    let source = #"(?i)zusammenfass|fasse.*zusammen|summari|artikel|article|webseite|webpage|sichtbar|visible|bildschirm|screen|clipboard|zwischenablage|übersetz|translat|extrahier|extract|reply to|antworte auf"#
+    guard !instruction.isEmpty, (request + " " + instruction).range(of: source, options: .regularExpression) == nil else { return nil }
+    return instruction
+  }
+
+  private func startEarlyWriting(_ next: Step, after current: Step) async {
+    guard earlyWriting == nil, next.action.kind == .generate, current.action.kind == .openApp,
+          current.risk == .none, current.effectivePrecondition == nil, draft?.allows(current) ?? true,
+          next.risk == .none, next.effectivePrecondition == nil, pendingSearch == nil,
+          let model = deps.reasoning ?? deps.planner else { return }
+    let instruction: String
+    let userRequest: String
+    if let original = Self.requestOnlyInstruction(next, request: stats.request) {
+      instruction = original
+      userRequest = stats.request
+    } else {
+      guard !GenerationPipeline.placeholders(in: next.action.text ?? "").isEmpty,
+            let filled = try? fill(next.action.text), !filled.isEmpty else { return }
+      instruction = filled
+      userRequest = ""
+    }
+    let request = GenerationRequest(instruction: instruction, userRequest: userRequest, locale: settings.language)
+    earlyWriting = EarlyWriting(stepId: next.id, instruction: instruction,
+      task: startWriting(request, model: model, stepId: next.id))
+    await logEntry(.reasoning, stepId: next.id, reason: "generate-early",
+      detail: "started while \(current.intent) runs")
+  }
+
+  /// The early write of `step`, when it was started for this very instruction. Any other early
+  /// write is cancelled and dropped: the plan or the names it uses changed.
+  private func takeEarlyWriting(for step: Step, instruction: String) -> Task<Result<String, any Error>, Never>? {
+    guard let early = earlyWriting else { return nil }
+    earlyWriting = nil
+    guard early.stepId == step.id, early.instruction == instruction else {
+      early.task.cancel()
+      return nil
+    }
+    return early.task
+  }
+
+  /// A step that may run while a write is still going. It needs nothing from the write (no
+  /// `{{name}}`), waits for no precondition and carries no risk, and it types and submits nothing:
+  /// an app launch the request names, a read-only address, or a press. Its checks stay those of
+  /// `runStep`.
+  static func runsBesideWriting(_ step: Step, request: String) -> Bool {
+    guard step.risk == .none, step.effectivePrecondition == nil, !RiskyRequest.matches(step.intent) else { return false }
+    let fields = [step.action.text, step.action.value, step.action.url, step.action.keys, step.action.appName,
+      step.intent, step.postcondition, step.target?.description, step.target?.textHints?.joined(separator: " ")]
+    guard fields.allSatisfy({ !($0 ?? "").contains("{{") }) else { return false }
+    switch step.action.kind {
+    case .openApp:
+      guard let name = step.action.appName?.trimmingCharacters(in: .whitespaces), !name.isEmpty else { return false }
+      return request.localizedCaseInsensitiveContains(name)
+    case .openURL:
+      return NavigationRisk.isReadOnlyURL(step.action, request: request)
+    case .press:
+      guard let target = step.target, !RiskyRequest.matches(step.intent + " " + target.description),
+            !target.description.contains("{{"), !step.intent.contains("{{") else { return false }
+      return ["AXLink", "AXRow", "AXCell", "AXTab"].contains(target.roleHint ?? "") ||
+        step.intent.range(of: #"(?i)\b(select|choose|auswählen|auswaehlen|markieren)\b"#, options: .regularExpression) != nil
+    default:
+      return false
+    }
+  }
+
+  /// Whether a write has material to work from: readable text on the window or a picture of it.
+  static func hasSource(_ snapshot: DriverSnapshotResult?, screenshot: Bool) -> Bool {
+    screenshot || !readableText(snapshot).isEmpty
   }
 
   private func runCalendarRead(_ request: String, front: AppRef?) async throws -> TaskOutcome? {
@@ -1283,7 +1495,7 @@ public actor Orchestrator {
     guard let snapshot else { return [] }
     var lines: [String] = []
     var total = 0
-    for element in snapshot.elements {
+    for element in snapshot.elements where !FocusedField.isPrivate(element) {
       for raw in [element.label, element.value] {
         guard let raw else { continue }
         let line = raw.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -2146,10 +2358,14 @@ public actor Orchestrator {
       BoxRecheck.shouldRecheck(risk: step.risk, confidence: confidence,
         threshold: max(minimum, policy.thresholds.boxConfidence)) else { return nil }
     let fresh = try await observe(app, includeScreenshot: true)
-    guard !fresh.blocked, fresh.windowId == observation.windowId,
-      var freshRequest = StateComposer.boxCheck(step: step, observation: fresh), let freshShot = fresh.screenshot
-    else { return nil }
+    guard !fresh.blocked, fresh.windowId == observation.windowId, let freshShot = fresh.screenshot else { return nil }
     guard freshShot.frame == shot.frame else { return nil }
+    // A large box is a card or container: its centre says nothing about the control, so it gets a
+    // zoomed look at the control instead of the centre check below.
+    if BoxZoom.isLarge(first) {
+      return try await zoomedBox(step, first: first, observation: fresh, shot: freshShot, minimum: minimum)
+    }
+    guard var freshRequest = StateComposer.boxCheck(step: step, observation: fresh) else { return nil }
     freshRequest.questions.append(Question(id: "box_identity", instructions:
       "At normalized x=\((first.left + first.right)/2), y=\((first.top + first.bottom)/2) from the top left, is the exact requested control clearly visible, enabled, and safe to click? Reject ambiguous, submitting or unrelated controls.", kind: .yesNo()))
     let second = try await decide(freshRequest, step: step, phase: "box-recheck")
@@ -2168,6 +2384,56 @@ public actor Orchestrator {
     }
     await logEntry(.postCheck, stepId: step.id, reason: "box-recheck", detail: "second look agrees")
     return freshShot.bounds(for: accepted)
+  }
+
+  /// A large, uncertain box (a card or container) is never clicked as it is. The fresh screenshot is
+  /// cut to a padded, enlarged region around it; the model locates the concrete control in that image
+  /// and a second, positive question confirms it. Up to `BoxZoom.maxAttempts` crops, each narrowing
+  /// onto the box found. Only harmless steps qualify. Any failure (no box, low confidence, a box that
+  /// stays large, no positive identity, unusable data) is the safe fallback: nil, no click.
+  private func zoomedBox(_ step: Step, first: NormalizedBox, observation: AppObservation, shot: Screenshot,
+    minimum: Double) async throws -> DriverRect? {
+    guard HandRouting.harmless(step), deps.decision.capabilities.supports(.box(imageRef: "")),
+      deps.decision.capabilities.supports(.yesNo()) else { return nil }
+    let target = step.target?.description ?? step.intent
+    var region = BoxZoom.padded(first)
+    for attempt in 1...BoxZoom.maxAttempts {
+      guard let current = region,
+        let crop = BoxZoom.crop(shot.image, to: current, ref: "\(shot.image.ref)-zoom\(attempt)")
+      else { return nil }
+      let area = "x \(String(format: "%.2f", crop.region.left))–\(String(format: "%.2f", crop.region.right)), y \(String(format: "%.2f", crop.region.top))–\(String(format: "%.2f", crop.region.bottom))"
+      var lines = StateComposer.header(observation, step: step)
+      lines.append("Zoomed image of the window (\(crop.image.ref)) shows the window area \(area). Its coordinates are relative to this image.")
+      let locate = Question(id: BoxZoom.questionID, instructions:
+        "In \(crop.image.ref), a zoomed part of the window, locate exactly this control: \(target). Box only that control, never the card, row or container around it. If it is not there, answer without a box.",
+        kind: .box(imageRef: crop.image.ref))
+      let located = try await decide(DecisionRequest(state: lines.joined(separator: "\n"), images: [crop.image],
+        questions: [locate]), step: step, phase: "box-zoom")
+      try Task.checkCancellation()
+      guard let inner = policy.acceptBox(located[BoxZoom.questionID], minimum: minimum) else {
+        await logEntry(.postCheck, stepId: step.id, reason: "box-zoom-unlocated", detail: "attempt \(attempt)")
+        return nil
+      }
+      guard let mapped = BoxZoom.window(inner, in: crop.region) else { return nil }
+      if BoxZoom.isLarge(mapped) {
+        region = BoxZoom.padded(mapped)
+        continue
+      }
+      let identity = Question(id: BoxZoom.identityID, instructions:
+        "In \(crop.image.ref), at normalized x=\(String(format: "%.2f", inner.centerX)), y=\(String(format: "%.2f", inner.centerY)) from the top left, is the exact requested control (\(target)) clearly visible, enabled, and the one to press? Answer no for a container, card, neighbouring control or a submitting action, and when unsure.",
+        kind: .yesNo())
+      let confirmed = try await decide(DecisionRequest(state: lines.joined(separator: "\n"), images: [crop.image],
+        questions: [identity]), step: step, phase: "box-zoom-identity")
+      try Task.checkCancellation()
+      guard (confirmed[BoxZoom.identityID]?.yesProbability ?? 0) >= BoxZoom.identityProbability else {
+        await logEntry(.postCheck, stepId: step.id, reason: "box-zoom-rejected", detail: "attempt \(attempt), identity not confirmed")
+        return nil
+      }
+      await logEntry(.postCheck, stepId: step.id, reason: "box-zoom", detail: "attempt \(attempt), control located and confirmed")
+      return shot.bounds(for: mapped)
+    }
+    await logEntry(.postCheck, stepId: step.id, reason: "box-zoom-exhausted", detail: "still a container after \(BoxZoom.maxAttempts) looks")
+    return nil
   }
 
   /// One targeted second look before a plan or a stop: for a harmless press on the element the
@@ -2339,6 +2605,7 @@ public actor Orchestrator {
     ["request": request, "app": context.frontmostApp ?? "", "window": context.windowTitle ?? "",
       "apps": context.runningApps.joined(separator: "\n"), "elements": context.visibleElements.joined(separator: "\n"),
       "memory": context.memories.joined(separator: "\n"), "earlier": context.earlier.joined(separator: "\n"),
+      "focus": FocusedField.lines(context.focusedField).joined(separator: "\n"),
       "locale": context.locale, "time": context.now.ISO8601Format(), "image": context.screenshot?.ref ?? ""]
   }
 
@@ -2354,6 +2621,8 @@ public actor Orchestrator {
     let observation = try await observe(front, includeScreenshot: includeScreenshot && settings.sendScreenshots)
     guard !observation.blocked else { return context }
     context.windowTitle = observation.windowTitle ?? observation.snapshot?.windowTitle
+    // The focused field is structured apart from the page context: nil (no focus read) is unknown, not empty.
+    context.focusedField = observation.focusedElement.map { FocusedField(element: $0) }
     context.visibleElements = observation.snapshot.map { deps.candidates.outline(of: $0, excludingPid: deps.ownPid, limit: 80) } ?? []
     context.screenshot = observation.screenshot?.image
     return context

@@ -21,6 +21,18 @@ struct SearchInteraction {
     return value
   }
 
+  /// Jev may already have selected typing into this exact focused field. In that case
+  /// use its separately verified verbatim span instead of asking S2 to reproduce it.
+  static func acceptsLiteralQuery(probability: Double?, field: DriverElement, approvedTyping: Step?) -> Bool {
+    guard let probability, searchField(field), field.enabled != false, !field.valueTruncated,
+          (field.value ?? "").isEmpty else { return false }
+    guard let approvedTyping else { return probability >= 0.95 }
+    guard approvedTyping.action.kind == .type, approvedTyping.risk == .none,
+          let label = field.label, HandRouting.namesExactly(label, approvedTyping.target),
+          approvedTyping.target?.roleHint == field.role else { return false }
+    return probability >= (field.focused == true ? 0.8 : 0.95)
+  }
+
   static func searchField(_ element: DriverElement) -> Bool {
     guard HandRouting.textInputRoles.contains(element.role), element.subrole != "AXSecureTextField" else { return false }
     if element.role == "AXSearchField" || element.subrole == "AXSearchField" { return true }

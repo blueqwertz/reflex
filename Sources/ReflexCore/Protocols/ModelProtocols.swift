@@ -104,14 +104,18 @@ public struct ReasoningContext: Sendable, Equatable {
   /// Earlier requests of this conversation and what came of them, when the new request builds
   /// on them (`ContextCarry`); empty otherwise.
   public var earlier: [String]
+  /// The element with keyboard focus as structured facts, apart from the page context above;
+  /// nil when no focus was read (unknown, not empty). See `FocusedField`.
+  public var focusedField: FocusedField?
 
   public init(
     frontmostApp: String? = nil, windowTitle: String? = nil, runningApps: [String] = [],
     visibleElements: [String] = [], screenshot: ImageAsset? = nil, locale: String = "de_DE",
-    now: Date = Date(), memories: [String] = [], earlier: [String] = []
+    now: Date = Date(), memories: [String] = [], earlier: [String] = [], focusedField: FocusedField? = nil
   ) {
     self.memories = memories
     self.earlier = earlier
+    self.focusedField = focusedField
     self.frontmostApp = frontmostApp
     self.windowTitle = windowTitle
     self.runningApps = runningApps
