@@ -81,8 +81,7 @@ func smokeAnswer(_ settings: ReflexSettings, question: String) async throws {
   var first: Duration?
   for try await piece in answerer.stream(question, context: AnswerContext()) {
     if first == nil { first = ContinuousClock.now - start }
-    print(piece, terminator: "")
-    fflush(stdout)
+    try FileHandle.standardOutput.write(contentsOf: Data(piece.utf8))
   }
   print("\n\n[first piece after \(first.map { "\($0)" } ?? "-"), total \(ContinuousClock.now - start)]")
 }
