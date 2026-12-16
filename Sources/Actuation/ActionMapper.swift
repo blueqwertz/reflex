@@ -115,6 +115,10 @@ public enum ActionMapper {
       switch target {
       case .point, .box:
         steps = [.pointer(point: target.centerPoint!, clickCount: 1)] + (text.isEmpty ? [] : [main])
+      case .element(let snapshotId, let element) where !keyEvents && isDirectSetDraft(element, text: text):
+        // One AX write for a long draft into an empty composer: no keystrokes, so no chunks to
+        // deliver (or double-deliver). The event route stays the fallback if AX refuses it.
+        steps = [.axSetValue(element: token(snapshotId: snapshotId, element: element), value: text)]
       case .element(let snapshotId, let element) where keyEvents:
         // A click focuses web and CEF fields for real; AX focus alone left Spotify's search
         // field unfocused, so the key events went nowhere.
@@ -130,6 +134,20 @@ public enum ActionMapper {
     default:
       return [main]
     }
+  }
+
+  /// Longer than one driver unicode chunk (64 UTF-16 units, see the driver's KeyboardRecipes): the
+  /// event route would need several chunk posts for it.
+  static let directSetMinUnits = 65
+
+  /// A long draft that may be written as one AX value: a text input whose snapshot shows it empty
+  /// (nil or "", not truncated) and whose `AXValue` is settable. The snapshot can be older than
+  /// the write, so a value typed in between is replaced: the orchestrator reads the field back.
+  static func isDirectSetDraft(_ element: DriverElement, text: String) -> Bool {
+    guard element.identifier == "ChatBar_ComposerTextView", element.role == "AXTextArea" else { return false }
+    guard text.utf16.count >= directSetMinUnits else { return false }
+    guard element.value == nil || element.value == "", !element.valueTruncated else { return false }
+    return element.settableAttributes.contains { $0 == "Value" || $0 == "AXValue" }
   }
 
   /// Text without its trailing line breaks (and the ⏎ some plans write), and whether there were

@@ -10,16 +10,24 @@ import Foundation
 enum KeyboardRecipes {
   private static let unicodeChunkLimit = 64
 
-  /// Type `text` to `pid`. Returns false when an event could not be built.
+  /// Type `text` to `pid`, each unicode chunk posted exactly once through `route`. Returns how many
+  /// chunks were posted and how many there were: a shortfall means some text was never sent, and
+  /// posted chunks must not be sent again by the caller.
+  // REFLEX PATCH: returns the delivery count (was Bool) so the caller can tell a partial delivery.
   @discardableResult
-  static func typeText(factory: EventFactory, text: String, pid: pid_t, dualPost: Bool = true) -> Bool {
-    for chunk in unicodeChunks(text) {
-      guard let pair = factory.makeUnicode(chunk) else { return false }
-      factory.post(pair.down, to: pid, dualPost: dualPost)
-      factory.post(pair.up, to: pid, dualPost: dualPost)
+  static func typeText(
+    factory: EventFactory, text: String, pid: pid_t, route: EventFactory.PostRoute = .dual
+  ) -> (posted: Int, total: Int) {
+    let chunks = unicodeChunks(text)
+    var posted = 0
+    for chunk in chunks {
+      guard let pair = factory.makeUnicode(chunk) else { break }
+      factory.post(pair.down, to: pid, route: route)
+      factory.post(pair.up, to: pid, route: route)
+      posted += 1
       Thread.sleep(forTimeInterval: 0.01)
     }
-    return true
+    return (posted, chunks.count)
   }
 
   /// Press a parsed chord on `pid`. Returns false when an event could not be built.

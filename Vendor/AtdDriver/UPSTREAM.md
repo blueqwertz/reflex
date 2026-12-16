@@ -39,6 +39,16 @@ Every change is marked in code with `// REFLEX PATCH: <reason>`.
 3. `AIComputerDriverKit/DriverElement.swift`, `AX/AXSnapshotBuilder.swift`: elements carry
    `expanded` (`AXExpanded`) for disclosure-like roles, so the host sees whether a section is
    already open before pressing its toggle (Canvas: "Modul 3" was closed by a second press).
+4. `Events/EventFactory.swift`, `Events/KeyboardRecipes.swift`, `Engine/PerformEvents.swift`:
+   text primitives post each 64-UTF-16 unicode chunk exactly once. Upstream posted every chunk
+   through the dual post (SkyLight + public `postToPid`) for AppKit/Catalyst targets, so long
+   draft text in the WhatsApp composer arrived doubled. Chromium-family targets keep the SkyLight
+   post alone (unchanged); all other toolkits get the public post alone (`PostRoute.publicOnly`).
+   `typeText` now returns posted/total chunks, and a partial delivery is thrown as
+   `noRoute` with `mayHaveDispatched` set when any chunk went out, so the host never re-types.
+   Keys and clicks keep their upstream posting. **Not verified live** (no typing test was run):
+   the public post alone is assumed to reach WhatsApp's composer; if it does not, text is
+   dropped silently and the readback reports it, nothing is resent.
 
 Known upstream strings left as they are (no functional effect for Reflex):
 - `DriverLog.computer` logs under subsystem `com.junerdd.ai`, stderr lines are prefixed

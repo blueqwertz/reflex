@@ -23,6 +23,8 @@ struct HandRouting {
   /// For each action, the index of the action that represents its group of equivalent options.
   let groups: [Int]
   let loop: Bool
+  /// Options that press a listed element (not the planned target as a bare description).
+  let elementIndices: Set<Int>
 
   /// `loop`: Jev works on the whole request step by step (System 1 first). Each option is one
   /// step toward it, checked on its own; whether the request is done is asked on the next turn.
@@ -140,8 +142,12 @@ struct HandRouting {
     // Several: the planned target does, and grounding picks among them later.
     let kept = options.indices.prefix(max(0, capabilities.maxChoiceOptions - 1))
     var groups = Array(kept)
-    let listedIDs = Set(listed.map(\.id))
-    let matching = candidateIndex.filter { kept.contains($0.key) && listedIDs.contains($0.value) }.map(\.key).sorted()
+    // Only listed elements named exactly like the planned target join its group: a hint word
+    // inside a longer name ("Verfassungsrecht" in "Verfassungsrecht Übung") is another control.
+    let exactIDs = Set((candidates?.candidates ?? []).filter {
+      Self.namesExactly($0.element.label ?? $0.label, step.target)
+    }.map(\.id))
+    let matching = candidateIndex.filter { kept.contains($0.key) && exactIDs.contains($0.value) }.map(\.key).sorted()
     if let abstractIndex, kept.contains(abstractIndex), !matching.isEmpty {
       if matching.count == 1 {
         groups[abstractIndex] = matching[0]
@@ -149,15 +155,18 @@ struct HandRouting {
         for index in matching { groups[index] = abstractIndex }
       }
     }
-    // Candidates with the same role and name (Canvas lists "Modul 3" twice) press the same
-    // thing: their probabilities count together.
+    // Candidates with the same role and name under the same parent (Canvas lists "Modul 3" twice)
+    // press the same thing: their probabilities count together. The same name in different
+    // containers ("Weiterlesen" under each article) is a different control and stays apart.
     var firstByName: [String: Int] = [:]
     for (index, id) in candidateIndex.sorted(by: { $0.key < $1.key }) where kept.contains(index) && groups[index] == index {
       guard let candidate = candidates?.candidate(id), options[index].action.kind == .press else { continue }
-      let key = candidate.element.role + "\u{1f}" + (candidate.element.label ?? candidate.label)
+      let key = [candidate.element.role, candidate.element.label ?? candidate.label,
+                 String(candidate.element.parentIndex ?? -1)].joined(separator: "\u{1f}")
       if let first = firstByName[key] { groups[index] = first } else { firstByName[key] = index }
     }
     self.groups = groups
+    self.elementIndices = Set(candidateIndex.keys.filter { kept.contains($0) })
     let choices = actions.enumerated().map { index, option in
       ChoiceOption("a\(index)", Self.describe(option))
     } + [ChoiceOption(Self.deferLabel, loop
@@ -197,11 +206,12 @@ struct HandRouting {
       images: observation?.screenshot.map { [$0.image] } ?? [], questions: questions)
   }
 
-  private init(actions: [Step], request: DecisionRequest, groups: [Int], loop: Bool) {
+  private init(actions: [Step], request: DecisionRequest, groups: [Int], loop: Bool, elementIndices: Set<Int>) {
     self.actions = actions
     self.request = request
     self.groups = groups
     self.loop = loop
+    self.elementIndices = elementIndices
   }
 
   /// A second, smaller question when the first had a plausible favorite but was not sure
@@ -214,11 +224,24 @@ struct HandRouting {
     let ranked = probabilities.sorted { $0.value != $1.value ? $0.value > $1.value : $0.key < $1.key }
     guard let top = ranked.first, top.key.first == "a", top.value >= Self.narrowMinimum,
           top.value - (ranked.dropFirst().first?.value ?? 0) >= Self.narrowMargin else { return nil }
-    let picks = ranked.compactMap { entry -> Int? in
+    let leading = ranked.compactMap { entry -> Int? in
       guard entry.key.first == "a", entry.value >= 0.02, let index = Int(entry.key.dropFirst()),
             actions.indices.contains(index) else { return nil }
       return index
     }.prefix(Self.narrowOptions)
+    // A group's representative may be the planned target, not a listed element (an ambiguous
+    // name). The listed element Jev favored inside that group stays in the choice as well.
+    var raw: [String: Double] = [:]
+    if case .choice(_, _, let answered)? = result[Self.choiceID] { raw = answered }
+    var picks: [Int] = []
+    for index in leading {
+      picks.append(index)
+      let members = elementIndices.filter { $0 != index && groups.indices.contains($0) && groups[$0] == index }
+      if let best = members.sorted(by: { (raw["a\($0)"] ?? 0, -$0) > (raw["a\($1)"] ?? 0, -$1) }).first,
+         (raw["a\(best)"] ?? 0) >= 0.02, !picks.contains(best) {
+        picks.append(best)
+      }
+    }
     guard let first = picks.first, Self.harmless(actions[first]) else { return nil }
     let kept = picks.filter { Self.harmless(actions[$0]) }
     let narrowedActions = kept.map { actions[$0] }
@@ -229,7 +252,7 @@ struct HandRouting {
       kind: .choice(choices))
     return HandRouting(actions: narrowedActions,
       request: DecisionRequest(state: request.state, images: request.images, questions: [question]),
-      groups: Array(narrowedActions.indices), loop: loop)
+      groups: Array(narrowedActions.indices), loop: loop, elementIndices: [])
   }
 
   /// Kinds that can be undone or repeated without harm and need no text from a model.
@@ -241,6 +264,34 @@ struct HandRouting {
     case .openURL: return !(step.action.url ?? "").contains("{{")
     default: return false
     }
+  }
+
+  /// Words that name one place among alike things ("der erste Artikel", "the top link"). The
+  /// accessibility names cannot tell those apart, so the picture is needed.
+  static let spatialWords: Set<String> = [
+    "erste", "ersten", "erster", "erstes", "zweite", "zweiten", "zweiter", "zweites", "dritte", "dritten", "dritter",
+    "letzte", "letzten", "letzter", "letztes", "vorletzte", "vorletzten", "oberste", "obersten", "oberster",
+    "unterste", "untersten", "unterster", "obere", "oberen", "untere", "unteren", "oben", "unten", "links", "rechts",
+    "mitte", "mittlere", "mittleren", "nächste", "nächsten", "nächster", "first", "second", "third", "last", "top",
+    "bottom", "left", "right", "middle", "upper", "lower",
+  ]
+
+  /// The request names a place by order or position ("den ersten Artikel", "links oben").
+  static func spatialOrdinal(in request: String) -> Bool {
+    request.lowercased().split { !$0.isLetter }.contains { spatialWords.contains(String($0)) }
+  }
+
+  /// The listed name is the planned target's name (its description or a text hint), ignoring case
+  /// and diacritics: the element the step asks for, not one that merely contains its words.
+  static func namesExactly(_ name: String, _ target: TargetSpec?) -> Bool {
+    guard let target else { return false }
+    func key(_ text: String) -> String {
+      text.trimmingCharacters(in: .whitespacesAndNewlines)
+        .folding(options: [.caseInsensitive, .diacriticInsensitive], locale: nil)
+    }
+    let wanted = key(name)
+    guard !wanted.isEmpty else { return false }
+    return ([target.description] + (target.textHints ?? [])).contains { key($0) == wanted }
   }
 
   /// The leading options with their probabilities and why Jev's choice was not taken, for the log.

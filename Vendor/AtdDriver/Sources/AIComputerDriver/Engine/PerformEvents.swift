@@ -75,21 +75,43 @@ enum PerformEvents {
     try requireWindowEvents()
     try requireNoSecureInput()
     try requireKeyScope(ctx)
+    var delivery = (posted: 0, total: 0)
     let report = try WindowKeyScope.run(targetPid: ctx.pid, targetWindowId: ctx.windowId) {
-      _ = KeyboardRecipes.typeText(
-        factory: ctx.factory, text: text, pid: ctx.pid, dualPost: keyboardDualPost(ctx))
+      delivery = KeyboardRecipes.typeText(
+        factory: ctx.factory, text: text, pid: ctx.pid, route: textPostRoute(ctx))
+    }
+    // REFLEX PATCH: a text primitive delivers each chunk once. Fewer chunks than planned means
+    // part of the text went out and part did not: report it as possibly dispatched, so the host
+    // neither re-types the whole text nor falls back to another route.
+    guard delivery.posted == delivery.total else {
+      throw DriverFailure(
+        code: .noRoute,
+        message: "text delivery stopped after \(delivery.posted) of \(delivery.total) chunks",
+        mayHaveDispatched: delivery.posted > 0)
     }
     return DriverReceipt(route: .text, dispatched: true, keyScope: report)
   }
 
   // REFLEX PATCH: Chromium-family apps (Chrome, Electron, CEF) take the SkyLight post and the
   // public postToPid post as two separate events, so a dual-posted cmd+t opened two tabs in
-  // Obsidian (Mac test 2.9). Same reason clicks never dual-post. AppKit keeps the dual post.
+  // Obsidian (Mac test 2.9). Same reason clicks never dual-post. Keys keep the AppKit dual post.
   private static func keyboardDualPost(_ ctx: PerformContext) -> Bool {
     guard PrivateSymbols.shared.postToPid != nil, let resolved = try? resolve(ctx) else { return true }
     switch ToolkitProbe.classify(pid: ctx.pid, window: resolved.window).toolkit {
     case .chromium, .electron, .cef: return false
     default: return true
+    }
+  }
+
+  // REFLEX PATCH: text chunks go out once per chunk. Chromium-family targets keep the SkyLight
+  // route they always had; every other toolkit gets the public post alone, because the dual post
+  // delivered each 64-UTF-16 chunk twice in AppKit/Catalyst composers (WhatsApp draft text came out
+  // doubled). Unverified live on WhatsApp: see UPSTREAM.md, patch 4.
+  private static func textPostRoute(_ ctx: PerformContext) -> EventFactory.PostRoute {
+    guard let resolved = try? resolve(ctx) else { return .publicOnly }
+    switch ToolkitProbe.classify(pid: ctx.pid, window: resolved.window).toolkit {
+    case .chromium, .electron, .cef: return .skyLight
+    default: return .publicOnly
     }
   }
 

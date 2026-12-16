@@ -42,6 +42,8 @@ actor FakePerceiver: Perceiver {
   var screenshot: Screenshot?
   private(set) var observations = 0
   private var snapshotCounter = 0
+  private var draftValues: [String] = []
+  func simulateDraft(_ values: [String]) { draftValues = values }
 
   init(blocked: Bool = false, screenshot: Screenshot? = nil) {
     self.blocked = blocked
@@ -55,8 +57,16 @@ actor FakePerceiver: Perceiver {
     observations += 1
     snapshotCounter += 1
     if blocked { return AppObservation(app: app, blocked: true) }
+    var snapshot = notesSnapshot("s\(snapshotCounter)")
+    if !draftValues.isEmpty {
+      snapshot.elements[2].value = draftValues.count > 1 ? draftValues.removeFirst() : draftValues[0]
+      snapshot.elements[2].identifier = "ChatBar_ComposerTextView"
+      snapshot.elements[0].frame = DriverRect(x: 0, y: 0, width: 900, height: 800)
+      snapshot.elements.append(DriverElement(index: 4, role: "AXHeading", label: "Lion",
+        frame: DriverRect(x: 400, y: 20, width: 120, height: 24)))
+    }
     return AppObservation(
-      app: app, windowId: 11, windowTitle: "Notizen", snapshot: notesSnapshot("s\(snapshotCounter)"),
+      app: app, windowId: 11, windowTitle: "Notizen", snapshot: snapshot,
       screenshot: includeScreenshot ? screenshot : nil)
   }
 }
@@ -72,7 +82,11 @@ actor FakeActuator: Actuator {
   func execute(_ command: ActionCommand) async throws -> ActionReport {
     commands.append(command)
     if !errors.isEmpty, let error = errors.removeFirst() { throw error }
-    if command.action.kind == .openApp { return ActionReport(route: "workspace", dispatched: true, app: notesApp) }
+    if command.action.kind == .openApp {
+      let app = command.action.bundleId == "net.whatsapp.WhatsApp"
+        ? AppRef(pid: 400, bundleId: command.action.bundleId, name: "WhatsApp") : notesApp
+      return ActionReport(route: "workspace", dispatched: true, app: app)
+    }
     return ActionReport(route: "axAction", dispatched: true)
   }
 }
@@ -126,6 +140,7 @@ actor ScriptedDecision: DecisionModel {
     requests.append(request)
     var answers: [String: Answer] = [:]
     let ids = Set(request.questions.map(\.id))
+    for id in ["recipient", "content"] where ids.contains(id) { answers[id] = .yesNo(probability: 0.99) }
     if ids.contains(HandRouting.choiceID), !handAnswers.isEmpty { answers[HandRouting.choiceID] = handAnswers.removeFirst() }
     if ids.contains(HandRouting.difficultyID) { answers[HandRouting.difficultyID] = difficulty }
     if ids.contains(HandRouting.reachedID) {

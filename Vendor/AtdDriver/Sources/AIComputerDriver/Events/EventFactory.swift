@@ -120,10 +120,35 @@ final class EventFactory: @unchecked Sendable {
   /// compatibility. `dualPost` posts through both, as the keyboard recipes do; a click must not,
   /// since Chromium then delivers each mouse-down and mouse-up twice.
   func post(_ event: CGEvent, to pid: pid_t, dualPost: Bool) {
-    if let skyLight = PrivateSymbols.shared.postToPid {
-      skyLight(pid, Unmanaged.passUnretained(event).toOpaque())
-    }
-    if dualPost || PrivateSymbols.shared.postToPid == nil {
+    post(event, to: pid, route: dualPost ? .dual : .skyLight)
+  }
+
+  // REFLEX PATCH: explicit route choice. `.publicOnly` posts each event exactly once through the
+  // public `postToPid`, so a unicode chunk is delivered once to AppKit/Catalyst targets (the
+  // dual post delivered every 64-unit text chunk twice in WhatsApp's composer).
+  enum PostRoute {
+    /// SkyLight and the public post (the keyboard default; Chromium must not get the public one).
+    case dual
+    /// The SkyLight post alone, the public one only when the SkyLight symbol is missing.
+    case skyLight
+    /// The public post alone.
+    case publicOnly
+  }
+
+  func post(_ event: CGEvent, to pid: pid_t, route: PostRoute) {
+    switch route {
+    case .dual:
+      if let skyLight = PrivateSymbols.shared.postToPid {
+        skyLight(pid, Unmanaged.passUnretained(event).toOpaque())
+      }
+      event.postToPid(pid)
+    case .skyLight:
+      if let skyLight = PrivateSymbols.shared.postToPid {
+        skyLight(pid, Unmanaged.passUnretained(event).toOpaque())
+      } else {
+        event.postToPid(pid)
+      }
+    case .publicOnly:
       event.postToPid(pid)
     }
   }

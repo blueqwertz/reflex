@@ -175,6 +175,10 @@ enum ClaudePlanSchema {
     translate, draft a reply, pull out data), add a generate step once that content is on \
     screen, then type {{name}} where it goes. Never write such text yourself in the plan: you \
     have not read the content. Text the user dictated word for word is typed directly.
+    - For a message based on an article, generate the final draft in one step while the article is visible. \
+    Then open the destination app, select the exact recipient and type {{draft}} once. For draft-only \
+    tasks use a single paragraph, no Return, no send, no terminal or keyboard shortcut. If a separate \
+    rewrite is necessary, include {{summary}} in its instruction; it will receive only the named results.
     - When the user wants to read something (a summary, an answer, a value) and names no place \
     to put it, end with a show step that shows it, e.g. generate "summary", then show {{summary}}.
     - Questions about what an app holds ("Was steht morgen im Kalender?", "Was ist meine letzte \
