@@ -53,6 +53,7 @@ private struct TraceEventView: View {
     case .escalation: "Eskalation"
     case .wait: "Warten"
     case .postCheck: "Prüfergebnis"
+    case .observe: "Wahrnehmung"
     case .task, .taskStart: "Aufgabe"
     }
   }

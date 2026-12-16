@@ -57,7 +57,7 @@ public enum TaskHistory {
       case .decision: item.decisionCalls += 1
       case .reasoning: item.reasoningCalls += 1
       case .escalation: if let reason = entry.reason { item.escalations.append(reason) }
-      case .action, .wait, .postCheck: break
+      case .action, .wait, .postCheck, .observe: break
       case .taskStart: item.request = entry.detail ?? ""
       case .task:
         if let stats = entry.stats {

@@ -82,9 +82,14 @@ public struct EscalationPolicy: Sendable, Equatable {
   public func judgePostAction(
     postcondition: Double?, anomaly: Double?, next: String?, attempt: Int, waits: Int, retryable: Bool,
     nextDoneProbability: Double? = nil, intent: Double? = nil, loadingWindowOpen: Bool = true,
-    settles: Bool = true, maxAttempts: Int? = nil, keepLooking: Bool = false
+    settles: Bool = true, maxAttempts: Int? = nil, keepLooking: Bool = false, anomalyRechecked: Bool = false
   ) -> PostAction {
-    if let anomaly, anomaly > thresholds.anomaly { return .escalate(.anomaly) }
+    if let anomaly, anomaly > thresholds.anomaly {
+      // An unsure anomaly is looked at once more with a stricter question (`anomalyRechecked`
+      // then true) before the plan is rethought.
+      if !anomalyRechecked, anomaly <= thresholds.anomalyStrong { return .wait }
+      return .escalate(.anomaly)
+    }
     if let postcondition, postcondition >= thresholds.postcondition { return .done }
     // System 1 itself is sure the step worked and the postcondition is merely unsure (the
     // postcondition was written before anyone saw the result and is often vague or compound).

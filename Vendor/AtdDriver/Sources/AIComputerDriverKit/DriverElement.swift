@@ -37,12 +37,17 @@ public struct DriverElement: Codable, Equatable, Sendable {
   /// The attributes the element reports as settable (for example `AXValue`, `AXFocused`), so the
   /// host knows whether a background set-value or focus write is even possible before trying.
   public var settableAttributes: [String]
+  // REFLEX PATCH: `AXExpanded` of disclosure-like elements (a web accordion's button, an outline
+  // row), nil when the element does not expose it. The host checks it before pressing a toggle:
+  // pressing an already open section closes it.
+  public var expanded: Bool?
 
   public init(
     index: Int, parentIndex: Int? = nil, role: String, subrole: String? = nil,
     identifier: String? = nil, label: String? = nil, value: String? = nil,
     valueTruncated: Bool = false, enabled: Bool? = nil, focused: Bool? = nil,
-    frame: DriverRect? = nil, actions: [String] = [], settableAttributes: [String] = []
+    frame: DriverRect? = nil, actions: [String] = [], settableAttributes: [String] = [],
+    expanded: Bool? = nil
   ) {
     self.index = index
     self.parentIndex = parentIndex
@@ -57,5 +62,6 @@ public struct DriverElement: Codable, Equatable, Sendable {
     self.frame = frame
     self.actions = actions
     self.settableAttributes = settableAttributes
+    self.expanded = expanded
   }
 }

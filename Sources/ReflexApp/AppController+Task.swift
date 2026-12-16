@@ -107,8 +107,19 @@ extension AppController {
         decision: decision, reasoning: reasoning, difficultReasoning: difficult, presenter: presenter,
         log: pipeline.log, ownPid: Int(ProcessInfo.processInfo.processIdentifier),
         planCache: planCache, memory: settings.memory ? memory : nil, shell: LocalShell(),
-        terminalDirectory: { await Self.finderFolder() }),
+        terminalDirectory: { await Self.finderFolder() },
+        appInstalled: { name in await LiveActuator.isInstalled(named: name) },
+        build: Self.buildInfo),
       settings: settings)
+  }
+
+  /// "0.1 (3) 1d09759": version, build number and git commit from Info.plist.
+  static var buildInfo: String {
+    let info = Bundle.main.infoDictionary ?? [:]
+    let version = info["CFBundleShortVersionString"] as? String ?? "?"
+    let number = info["CFBundleVersion"] as? String ?? "?"
+    let commit = info["ReflexGitCommit"] as? String ?? "unknown"
+    return "\(version) (\(number)) \(commit)"
   }
 
   private func makePipeline(_ settings: ReflexSettings) throws -> Pipeline {

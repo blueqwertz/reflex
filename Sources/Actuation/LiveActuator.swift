@@ -178,6 +178,10 @@ public actor LiveActuator: Actuator {
     }
   }
 
+  /// Whether an app of this display name is installed (or running).
+  @MainActor
+  public static func isInstalled(named name: String) -> Bool { applicationURL(named: name) != nil }
+
   /// An app bundle by display name: running apps first, then the usual folders.
   @MainActor
   static func applicationURL(named name: String) -> URL? {

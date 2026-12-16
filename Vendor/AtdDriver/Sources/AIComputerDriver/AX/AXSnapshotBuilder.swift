@@ -20,6 +20,11 @@ enum AXSnapshotBuilder {
   private static let settableCandidates = [
     kAXValueAttribute as String, kAXFocusedAttribute as String, kAXSelectedTextAttribute as String,
   ]
+  // REFLEX PATCH: roles whose `AXExpanded` is read (one extra attribute read per such element).
+  private static let expandableRoles: Set<String> = [
+    "AXButton", "AXDisclosureTriangle", "AXRow", "AXOutlineRow", "AXComboBox", "AXPopUpButton",
+    "AXMenuButton", "AXLink",
+  ]
   private static let layoutOnlyRoles: Set<String> = [
     "AXGroup", "AXLayoutArea", "AXLayoutItem", "AXSplitGroup", "AXUnknown",
   ]
@@ -120,7 +125,8 @@ enum AXSnapshotBuilder {
       enabled: AXBindings.copyBool(element, kAXEnabledAttribute as String),
       focused: AXBindings.copyBool(element, kAXFocusedAttribute as String), frame: frame,
       actions: AXBindings.actionNames(element).map(stripAXPrefix),
-      settableAttributes: AXBindings.settable(element, among: settableCandidates))
+      settableAttributes: AXBindings.settable(element, among: settableCandidates),
+      expanded: expandableRoles.contains(role) ? AXBindings.copyBool(element, "AXExpanded") : nil)
   }
 
   private static func batchScan(_ element: AXUIElement) -> Scan {

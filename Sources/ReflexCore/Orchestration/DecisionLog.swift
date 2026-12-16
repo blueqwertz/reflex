@@ -5,6 +5,8 @@ import Foundation
 public struct DecisionLogEntry: Codable, Sendable, Equatable {
   public enum Kind: String, Codable, Sendable {
     case decision, reasoning, escalation, action, task, taskStart, wait, postCheck
+    /// A snapshot (and screenshot) of the app: how long perception took.
+    case observe
   }
 
   public var time: Date
@@ -92,6 +94,12 @@ public struct TaskStats: Codable, Sendable, Equatable {
   public var reasoningCalls: Int
   public var stepsDone: Int
   public var escalations: [String]
+  /// App version and git commit of the build that ran the task.
+  public var build: String?
+  /// Steps Jev chose and did itself (System 1 loop) before any plan.
+  public var handSteps: Int?
+  /// Post-checks settled by facts (AX state, address, focus) instead of a model judgment.
+  public var verifiedChecks: Int?
 
   public init(
     request: String = "", succeeded: Bool = false, outcome: String = "", durationSeconds: Double = 0,

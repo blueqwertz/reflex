@@ -38,6 +38,10 @@ args=(-project Reflex.xcodeproj -scheme Reflex -configuration "$config" -derived
 [ -n "${REFLEX_CODE_SIGN_IDENTITY:-}" ] && args+=("REFLEX_CODE_SIGN_IDENTITY=$REFLEX_CODE_SIGN_IDENTITY")
 [ -n "${REFLEX_DEVELOPMENT_TEAM:-}" ] && args+=("REFLEX_DEVELOPMENT_TEAM=$REFLEX_DEVELOPMENT_TEAM")
 [ -n "${REFLEX_SIGNING_KEYCHAIN:-}" ] && args+=("REFLEX_SIGNING_KEYCHAIN=$REFLEX_SIGNING_KEYCHAIN")
+# The commit goes into Info.plist (ReflexGitCommit) and into every task's log entry.
+commit=$(git rev-parse --short HEAD 2>/dev/null || echo unknown)
+git diff --quiet HEAD 2>/dev/null || commit="$commit-dirty"
+args+=("REFLEX_GIT_COMMIT=$commit")
 xcodebuild "${args[@]}" build
 app="build/DerivedData/Build/Products/$config/Reflex.app"
 echo "built $app"

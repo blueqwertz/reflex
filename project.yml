@@ -70,6 +70,7 @@ targets:
         CFBundleName: $(REFLEX_DISPLAY_NAME)
         CFBundleShortVersionString: $(MARKETING_VERSION)
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        ReflexGitCommit: $(REFLEX_GIT_COMMIT)
         LSApplicationCategoryType: public.app-category.productivity
         LSMinimumSystemVersion: $(MACOSX_DEPLOYMENT_TARGET)
         # Agent app: no Dock icon, no main menu bar (menu bar extra only).

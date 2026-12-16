@@ -36,6 +36,9 @@ Every change is marked in code with `// REFLEX PATCH: <reason>`.
 2. `AX/AXSnapshotBuilder.swift`: subtrees whose frame lies entirely outside the window are
    walked after the on-screen tree, so off-screen content (the ~14,000 page elements of a long
    PDF in Preview) no longer uses up `maxElements` before the toolbar is reached.
+3. `AIComputerDriverKit/DriverElement.swift`, `AX/AXSnapshotBuilder.swift`: elements carry
+   `expanded` (`AXExpanded`) for disclosure-like roles, so the host sees whether a section is
+   already open before pressing its toggle (Canvas: "Modul 3" was closed by a second press).
 
 Known upstream strings left as they are (no functional effect for Reflex):
 - `DriverLog.computer` logs under subsystem `com.junerdd.ai`, stderr lines are prefixed

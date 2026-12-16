@@ -168,6 +168,7 @@ actor FakeReasoning: ReasoningModel {
   private(set) var terminalRequests: [TerminalRequest] = []
 
   func set(terminalMoves: [TerminalMove]) { self.terminalMoves = terminalMoves }
+  func set(generated: String) { generatedText = generated }
   func set(calendarReplies: [CalendarReadReply]) { self.calendarReplies = calendarReplies }
 
   func readCalendar(_ request: CalendarReadRequest) async throws -> CalendarReadReply {

@@ -116,6 +116,7 @@ public struct CandidateBuilder: CandidateBuilding {
       head += " = '\(shorten(value))\(element.valueTruncated ? "…" : "")'"
     }
     if element.focused == true { head += " (focused)" }
+    if let expanded = element.expanded { head += expanded ? " (expanded)" : " (collapsed)" }
     var parts = [head]
     if let context = Self.context(of: element, in: byIndex) { parts.append(context) }
     if let f = element.frame {

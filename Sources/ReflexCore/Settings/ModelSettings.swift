@@ -37,6 +37,9 @@ public struct EscalationThresholds: Codable, Sendable, Equatable {
   public var maxAttempts: Int
   /// Anomaly probability above this: System 2.
   public var anomaly: Double
+  /// Anomaly probability up to this is looked at once more, with a stricter question, before
+  /// it escalates (Canvas: 0.66 for a course page that only lacked the expected heading).
+  public var anomalyStrong: Double
   /// Minimum box confidence to click a located box (Jev documents no recommendation yet).
   public var boxConfidence: Double
   /// How often a step may answer `wait` before it counts as a failed attempt.
@@ -58,8 +61,10 @@ public struct EscalationThresholds: Codable, Sendable, Equatable {
     groundingConfidence: Double = 0.85, groundingMargin: Double = 0.30, precondition: Double = 0.5,
     risk: Double = 0.5, postcondition: Double = 0.8, maxAttempts: Int = 2, anomaly: Double = 0.6,
     boxConfidence: Double = 0.6, maxWaits: Int = 3, nextDone: Double = 0.85, postconditionNotNo: Double = 0.45,
-    intentDone: Double = 0.8, nextDoneStrong: Double = 0.9, postconditionFloor: Double = 0.15
+    intentDone: Double = 0.8, nextDoneStrong: Double = 0.9, postconditionFloor: Double = 0.15,
+    anomalyStrong: Double = 0.85
   ) {
+    self.anomalyStrong = anomalyStrong
     self.intentDone = intentDone
     self.nextDoneStrong = nextDoneStrong
     self.postconditionFloor = postconditionFloor
@@ -81,6 +86,7 @@ public struct EscalationThresholds: Codable, Sendable, Equatable {
   enum CodingKeys: String, CodingKey {
     case groundingConfidence, groundingMargin, precondition, risk, postcondition, maxAttempts, anomaly
     case boxConfidence, maxWaits, nextDone, postconditionNotNo, intentDone, nextDoneStrong, postconditionFloor
+    case anomalyStrong
   }
 
   /// Every field falls back to its start value, so stored settings decode after fields are added.
@@ -101,6 +107,7 @@ public struct EscalationThresholds: Codable, Sendable, Equatable {
     intentDone = try c.decodeIfPresent(Double.self, forKey: .intentDone) ?? d.intentDone
     nextDoneStrong = try c.decodeIfPresent(Double.self, forKey: .nextDoneStrong) ?? d.nextDoneStrong
     postconditionFloor = try c.decodeIfPresent(Double.self, forKey: .postconditionFloor) ?? d.postconditionFloor
+    anomalyStrong = try c.decodeIfPresent(Double.self, forKey: .anomalyStrong) ?? d.anomalyStrong
   }
 }
 

@@ -155,7 +155,14 @@ public enum StateComposer {
     ChoiceOption("escalate", "Something unexpected happened; the plan needs to be rethought"),
   ]
 
-  public static func postCheck(step: Step, observation: AppObservation, outline: [String], changing: Bool = false, resolved: ResolvedTarget = .none) -> DecisionRequest {
+  static let anomalyQuestion =
+    "An unexpected dialog, alert, error message or permission prompt is visible. Ordinary loading after the action is expected."
+  /// Asked when the first look reported an anomaly with some doubt: a page that only looks
+  /// different than the step described is not an error.
+  static let strictAnomalyQuestion =
+    "An error message, an alert, a permission prompt or a dialog that blocks the step is visible. A page that merely looks different than described, lacks an expected heading, or is still loading is not such a problem."
+
+  public static func postCheck(step: Step, observation: AppObservation, outline: [String], changing: Bool = false, resolved: ResolvedTarget = .none, strictAnomaly: Bool = false) -> DecisionRequest {
     var lines = header(observation, step: step)
     if let i = lines.firstIndex(where: { $0.hasPrefix("Planned action:") }) {
       lines[i] = "Action just performed: \(actionSummary(step.action))"
@@ -183,8 +190,7 @@ public enum StateComposer {
           kind: .yesNo()),
         Question(
           id: QuestionID.anomaly,
-          instructions:
-            "An unexpected dialog, alert, error message or permission prompt is visible. Ordinary loading after the action is expected.",
+          instructions: strictAnomaly ? Self.strictAnomalyQuestion : Self.anomalyQuestion,
           kind: .yesNo()),
         Question(
           id: QuestionID.next, instructions: "What should happen next for the current step? Choose wait while the interface is still loading or transitioning; an empty or blank content area right after navigating means it is still loading.",

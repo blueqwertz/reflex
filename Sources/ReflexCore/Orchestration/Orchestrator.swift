@@ -62,6 +62,11 @@ public actor Orchestrator {
     public var shell: (any ShellRunning)?
     /// The folder terminal commands start in (the one open in Finder); nil: the home folder.
     public var terminalDirectory: (@Sendable () async -> String?)?
+    /// Whether an app of this name is installed; Jev is offered "open app X" only then. Nil:
+    /// not checked.
+    public var appInstalled: (@Sendable (String) async -> Bool)?
+    /// Version and git commit of this build, written into every task's stats.
+    public var build: String?
 
     public init(
       perceiver: any Perceiver, candidates: any CandidateBuilding, actuator: any Actuator,
@@ -69,8 +74,11 @@ public actor Orchestrator {
       difficultReasoning: (any ReasoningModel)? = nil, presenter: any AgentPresenter,
       log: DecisionLog? = nil, ownPid: Int? = nil, planner: (any ReasoningModel)? = nil,
       planCache: PlanCache? = nil, memory: AgentMemory? = nil, shell: (any ShellRunning)? = nil,
-      terminalDirectory: (@Sendable () async -> String?)? = nil
+      terminalDirectory: (@Sendable () async -> String?)? = nil,
+      appInstalled: (@Sendable (String) async -> Bool)? = nil, build: String? = nil
     ) {
+      self.appInstalled = appInstalled
+      self.build = build
       self.memory = memory
       self.shell = shell
       self.terminalDirectory = terminalDirectory
@@ -120,6 +128,18 @@ public actor Orchestrator {
   private var handProgress: [String] = []
   /// The last escalation came from an uncertain action choice, not from a failed action.
   private var choiceEscalation = false
+  /// Why the last hand routing did not take Jev's choice (options and probabilities), for the log.
+  private var lastHandWhy: String?
+  /// The request while Jev works on it step by step: its verbs tell what a toggle press means.
+  private var handObjective: String?
+  /// Files Spotlight found for the request (searched once per request).
+  private var handFiles: [URL]?
+  /// Web pages opened during this task (open_url steps that were confirmed).
+  private var openedURLs: [String] = []
+  /// Escalation reasons of the hand loop handing the request to a plan (not failures of a step).
+  static let handHandovers: Set<String> = [
+    "needs-plan", "hand-unsure", "hand-loop", "hand-step-limit", "hand-routing-error", "hand-unknown",
+  ]
   /// Commands a terminal step may run before it gives up.
   static let terminalTurns = 12
   /// Context captured when the panel opened (Phase 7), used if still fresh and the same app is
@@ -190,7 +210,9 @@ public actor Orchestrator {
       try plan.validate()
       noteRequests = (plan.remember ?? []).filter { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
       let result = await execute(plan: plan, request: request, started: started)
-      if settings.planCache, handProgress.isEmpty, result.outcome == .succeeded, result.stats.escalations.isEmpty {
+      // Jev's own handover to the plan is not a fault of the plan.
+      if settings.planCache, handProgress.isEmpty, result.outcome == .succeeded,
+         result.stats.escalations.allSatisfy(Self.handHandovers.contains) {
         await deps.planCache?.store(plan, for: key)
       }
       return result
@@ -297,6 +319,11 @@ public actor Orchestrator {
     earlier = []
     shownAnswer = nil
     generated = [:]
+    openedURLs = []
+    handObjective = nil
+    handFiles = nil
+    lastHandWhy = nil
+    stats.build = deps.build
   }
 
   private func execute(plan initial: Plan, request: String, started: ContinuousClock.Instant) async -> TaskResult {
@@ -377,7 +404,7 @@ public actor Orchestrator {
             // Out of repairs: the user decides instead of an error ("Weiter versuchen?").
             let reasonText = text.failure(reason)
             await deps.presenter.update(AgentStatus(phase: .confirming, activity: text.stuck, target: reasonText))
-            guard await deps.presenter.offerToContinue(text.continuePrompt(reasonText)) else {
+            guard await askUser({ await deps.presenter.offerToContinue(text.continuePrompt(reasonText)) }) else {
               return await finish(.failed("\(reasonText) (\(repairs) repairs)"), started: started, plan: plan)
             }
             try Task.checkCancellation()
@@ -432,11 +459,26 @@ public actor Orchestrator {
     }
   }
 
+  /// "öffne canvas wu" ended on https://canvas.wu.ac.at: the memory keeps the name and the
+  /// address, so Jev offers the page directly next time. Only when the request named no address.
+  static func siteLesson(request: String, opened: [String]) -> String? {
+    guard let alias = HandRouting.explicitAppName(in: request), HandRouting.webURL(in: request) == nil,
+          HandRouting.spokenDomain(in: request) == nil, opened.count == 1,
+          let url = URL(string: opened[0]), let host = StateVerifier.bareHost(url.host) else { return nil }
+    return "Website „\(alias)“ ist \(host) (https://\(url.host ?? host))."
+  }
+
   private func finish(_ outcome: TaskOutcome, started: ContinuousClock.Instant, plan: Plan?) async -> TaskResult {
     let elapsed = ContinuousClock.now - started
     stats.durationSeconds = Double(elapsed.components.seconds) + Double(elapsed.components.attoseconds) / 1e18
     stats.succeeded = outcome == .succeeded
     stats.outcome = outcome.label
+    if outcome == .succeeded, let lesson = Self.siteLesson(request: stats.request, opened: openedURLs),
+       let host = URL(string: openedURLs[0]).flatMap({ StateVerifier.bareHost($0.host) }),
+       !(lessons + noteRequests).contains(where: { $0.lowercased().contains(host) }),
+       await !(deps.memory?.all().contains { $0.text.lowercased().contains(host) } ?? true) {
+      lessons.append(lesson)
+    }
     let noted = await saveNotes(outcome)
     await logEntry(.task, detail: outcome.label, stats: stats)
     let status: AgentStatus =
@@ -469,28 +511,73 @@ public actor Orchestrator {
     -> HandPick {
     let capabilities = deps.decision.capabilities
     lastHandDefer = nil
+    lastHandWhy = nil
     guard capabilities.supports(.choice([])) else { return HandPick() }
     await deps.presenter.update(AgentStatus(phase: .checking, activity: text.looking, target: step.intent, mind: .system1))
     var observation: AppObservation?
     if let app = await activeApp(), app.pid != deps.ownPid {
-      observation = try await deps.perceiver.observe(app, includeScreenshot: false)
-      if observation?.blocked == false, canUseImages,
+      // The whole request is judged from the picture too: the outline misses what is drawn
+      // (which module is open, which article is on top, whether a download finished).
+      observation = try await observe(app, includeScreenshot: loop && canUseImages)
+      if observation?.blocked == false, canUseImages, observation?.screenshot == nil,
          capabilities.supports(.box(imageRef: "")), (observation?.snapshot?.elements.count ?? 0) < 3 {
-        observation = try await deps.perceiver.observe(app, includeScreenshot: true)
+        observation = try await observe(app, includeScreenshot: true)
       }
     }
+    // Elements matching the request's words come first (the objective has no target of its own).
+    let words = HandRouting.keywords(in: step.intent)
+    let ranking = step.target ?? (loop && !words.isEmpty ? TargetSpec(description: words.joined(separator: " ")) : nil)
     let candidates = observation?.snapshot.map {
-      deps.candidates.build(from: $0, target: step.target, excludingPid: deps.ownPid,
+      deps.candidates.build(from: $0, target: ranking, excludingPid: deps.ownPid,
         limit: min(settings.maxCandidates, max(0, (capabilities.maxChoiceOptions - 10) / 2)))
+    }
+    let relevant = candidates?.candidates.contains { $0.score > 0 } ?? false
+    var launchable: [String]?
+    if let check = deps.appInstalled, let name = HandRouting.explicitAppName(in: step.intent) {
+      launchable = await check(name) ? [name] : []
+    }
+    var knownURLs: [String] = []
+    if loop, let memory = deps.memory {
+      knownURLs = HandRouting.knownURLs(in: await memory.all().map(\.text), request: step.intent)
+    }
+    var files: [URL] = []
+    if loop, let shell = deps.shell {
+      if handFiles == nil {
+        handFiles = await FileFinder.find(request: step.intent, shell: shell,
+          home: FileManager.default.homeDirectoryForCurrentUser.path)
+        if let found = handFiles, !found.isEmpty {
+          await logEntry(.observe, reason: "spotlight", detail: found.map(\.path).joined(separator: "\n"))
+        }
+      }
+      files = handFiles ?? []
     }
     let routing = HandRouting(step: step, observation: observation, candidates: candidates,
       apps: await deps.perceiver.runningAppNames(), earlier: earlier, capabilities: capabilities, initial: initial,
-      loop: loop, progress: progress, canGenerate: deps.reasoning != nil || deps.planner != nil)
+      loop: loop, progress: progress, canGenerate: deps.reasoning != nil || deps.planner != nil,
+      launchable: launchable, knownURLs: knownURLs, files: files, relevantCandidates: relevant)
     guard !routing.actions.isEmpty else { return HandPick() }
-    let result = try await decide(routing.request, step: step, phase: loop ? (initial ? "route" : "hand") : "delegate")
+    let phase = loop ? (initial ? "route" : "hand") : "delegate"
+    let result = try await decide(routing.request, step: step, phase: phase)
     try Task.checkCancellation()
     lastHandDefer = routing.deferProbability(result)
-    let selected = routing.selected(result, policy: policy)
+    var selected = routing.selected(result, policy: policy)
+    if selected == nil {
+      lastHandWhy = routing.explain(result, policy: policy)
+      // A plausible favorite that was not sure enough: ask once more among the leading
+      // options before a plan (0.2 s instead of a 7 s plan).
+      if let narrow = routing.narrowed(result) {
+        let second = try await decide(narrow.request, step: step, phase: phase + "-narrow")
+        try Task.checkCancellation()
+        selected = narrow.selected(second, policy: policy)
+        if selected == nil {
+          lastHandWhy = (lastHandWhy ?? "") + " || narrowed: " + narrow.explain(second, policy: policy)
+          lastHandDefer = max(lastHandDefer ?? 0, narrow.deferProbability(second) ?? 0)
+        } else {
+          await logEntry(.reasoning, stepId: step.id, reason: "hand-narrowed",
+            detail: "confirmed: " + HandRouting.describe(selected!))
+        }
+      }
+    }
     if loop, selected != nil, let app = observation?.app { currentApp = app }
     let view = [observation?.app.bundleId ?? "", observation?.windowTitle ?? ""]
       + (candidates?.candidates.map(\.label) ?? [])
@@ -509,10 +596,13 @@ public actor Orchestrator {
     var seen = Set<String>()
     var turn = 0
     isLastStep = true
+    handObjective = request
+    defer { handObjective = nil }
     if currentApp == nil { currentApp = await deps.perceiver.frontmostApp() }
     while true {
       try Task.checkCancellation()
       guard turn < settings.maxStepsPerTask else {
+        stats.escalations.append("hand-step-limit")
         await logEntry(.escalation, stepId: objective.id, reason: "hand-step-limit")
         return nil
       }
@@ -521,6 +611,7 @@ public actor Orchestrator {
         pick = try await pickHandAction(objective, initial: turn == 0, loop: true, progress: handProgress)
       } catch {
         try Task.checkCancellation()
+        stats.escalations.append("hand-routing-error")
         await logEntry(.escalation, stepId: objective.id, reason: "hand-routing-error", detail: String(describing: error))
         return nil
       }
@@ -529,12 +620,14 @@ public actor Orchestrator {
       }
       guard var action = pick.step else {
         let reason = turn == 0 || pick.ratedHard ? "needs-plan" : "hand-unsure"
+        stats.escalations.append(reason)
         await logEntry(.escalation, stepId: objective.id, reason: reason,
-          detail: lastHandDefer.map { String(format: "needs_plan %.2f", $0) })
+          detail: lastHandWhy ?? lastHandDefer.map { String(format: "needs_plan %.2f", $0) })
         return nil
       }
       let key = pick.view + "\u{1e}" + HandRouting.describe(action)
       guard seen.insert(key).inserted else {
+        stats.escalations.append("hand-loop")
         await logEntry(.escalation, stepId: objective.id, reason: "hand-loop",
           detail: "same action on an unchanged screen: \(HandRouting.describe(action))")
         return nil
@@ -555,6 +648,14 @@ public actor Orchestrator {
           }
           action = try fillingGenerated(action)
         }
+        if let resolved = try await resolveGenerated(action, request: request, turn: turn) {
+          action = resolved
+        } else {
+          stats.escalations.append("hand-unknown")
+          await logEntry(.escalation, stepId: action.id, reason: "hand-unknown",
+            detail: "the AI model named no usable \(action.action.kind == .key ? "shortcut" : "address")")
+          return nil
+        }
         result = try await runStep(action, successor: nil)
       } catch {
         try Task.checkCancellation()
@@ -566,6 +667,7 @@ public actor Orchestrator {
       switch result {
       case .done, .doneWithSuccessor:
         stats.stepsDone += 1
+        stats.handSteps = (stats.handSteps ?? 0) + 1
         handProgress.append("\(action.intent): done")
       case .declined:
         return await finish(.declined(stepId: action.id), started: started, plan: nil)
@@ -579,6 +681,38 @@ public actor Orchestrator {
         return nil
       }
     }
+  }
+
+  /// Fills a hand option whose address or shortcut the AI model names (`{{hand_url}}`,
+  /// `{{hand_keys}}`). Returns the step unchanged when it needs nothing, nil when the model
+  /// named nothing usable (then System 2 plans).
+  private func resolveGenerated(_ action: Step, request: String, turn: Int) async throws -> Step? {
+    let wantsURL = action.action.kind == .openURL && action.action.url == "{{\(HandRouting.generatedURL)}}"
+    let wantsKeys = action.action.kind == .key && action.action.keys == "{{\(HandRouting.generatedKeys)}}"
+    guard wantsURL || wantsKeys else { return action }
+    let app = await activeApp()?.displayName ?? "the app in front"
+    let done = handProgress.isEmpty ? "" : " Already done: " + handProgress.joined(separator: "; ") + "."
+    let instruction = wantsURL
+      ? "Reply with only the full https:// address of the website this request means, nothing else. Reply NONE if you are not sure. Request: \(request)"
+      : "Reply with only the macOS keyboard shortcut in \(app) that does the next part of this request, written like cmd+alt+g, nothing else. Reply NONE if there is none or you are not sure. Request: \(request).\(done)"
+    let name = wantsURL ? HandRouting.generatedURL : HandRouting.generatedKeys
+    let ask = Step(id: "h\(turn)\(wantsURL ? "u" : "k")", intent: wantsURL ? "Adresse nachschlagen" : "Tastenkürzel nachschlagen",
+      action: Action(kind: .generate, text: instruction, value: name), postcondition: "")
+    if case .failed = try await runGenerateStep(ask) { return nil }
+    let written = generated[name] ?? ""
+    var resolved = action
+    if wantsURL {
+      guard let url = HandRouting.parsedURL(written) else { return nil }
+      resolved.action.url = url
+      resolved.intent = "open the URL \(url)"
+      resolved.postcondition = "The browser shows \(url)."
+    } else {
+      guard let keys = HandRouting.parsedKeys(written) else { return nil }
+      resolved.action.keys = keys
+      resolved.intent = "press the keys \(keys)"
+      resolved.postcondition = "The keys \(keys) did the next part of the request: \(request)"
+    }
+    return resolved
   }
 
   /// A planned wait is a guess at a loading time. Jev checks the wait's postcondition at once and
@@ -699,7 +833,7 @@ public actor Orchestrator {
     await deps.presenter.update(
       AgentStatus(phase: .acting, activity: text.activity(for: step.action), target: step.intent, mind: .system2))
     guard let app = await activeApp() else { return .failed(text.noApp) }
-    let observation = try await deps.perceiver.observe(app, includeScreenshot: canUseImages)
+    let observation = try await observe(app, includeScreenshot: canUseImages)
     if observation.blocked { return .failed(text.blocked(app)) }
     let request = GenerationRequest(
       instruction: step.action.text ?? "", userRequest: stats.request, app: app.displayName,
@@ -731,7 +865,7 @@ public actor Orchestrator {
     let app = if let front, front.bundleId == bundle { front } else { await deps.perceiver.runningApp(bundleId: bundle) }
     var observation: AppObservation?
     if let app {
-      observation = try await deps.perceiver.observe(app, includeScreenshot: settings.sendScreenshots)
+      observation = try await observe(app, includeScreenshot: settings.sendScreenshots)
     }
     if observation?.blocked == true, let app { return .failed(text.blocked(app)) }
     if observation?.windowId == nil {
@@ -740,7 +874,7 @@ public actor Orchestrator {
         ActionCommand(action: .openApp(bundleId: bundle), app: nil, windowId: nil, target: .none,
                       activate: !settings.workInBackground), stepId: "calendar")
       guard let app = report.app, app.bundleId == bundle else { return .failed(text.noApp) }
-      observation = try await deps.perceiver.observe(app, includeScreenshot: settings.sendScreenshots)
+      observation = try await observe(app, includeScreenshot: settings.sendScreenshots)
     }
     guard var view = observation else { return .failed(text.noApp) }
     let now = Date()
@@ -790,7 +924,7 @@ public actor Orchestrator {
                       target: dateTarget ?? .none), stepId: "calendar")
       guard report.dispatched else { break }
       try await tracedWait(.milliseconds(250), stepId: "calendar", reason: "settling")
-      let next = try await deps.perceiver.observe(view.app, includeScreenshot: settings.sendScreenshots)
+      let next = try await observe(view.app, includeScreenshot: settings.sendScreenshots)
       if !next.blocked, next.snapshot?.elements == view.snapshot?.elements,
         next.screenshot?.image.data == view.screenshot?.image.data
       { break }
@@ -859,7 +993,7 @@ public actor Orchestrator {
       case .confirm(let reason):
         await deps.presenter.update(
           AgentStatus(phase: .confirming, activity: text.confirm, target: move.purpose, mind: .system1))
-        guard await deps.presenter.confirmCommand(text.commandPrompt(move.purpose, command, reason)) else {
+        guard await askUser({ await deps.presenter.confirmCommand(text.commandPrompt(move.purpose, command, reason)) }) else {
           await logEntry(.action, stepId: step.id, reason: "declined", detail: command)
           return .declined
         }
@@ -906,7 +1040,7 @@ public actor Orchestrator {
   private func runSystemStep(_ step: Step) async throws -> StepResult {
     if step.risk == .irreversible {
       await deps.presenter.update(AgentStatus(phase: .confirming, activity: text.confirm, target: step.intent))
-      guard await deps.presenter.confirm(text.confirmPrompt(step)) else { return .declined }
+      guard await askUser({ await deps.presenter.confirm(text.confirmPrompt(step)) }) else { return .declined }
     }
     var attempt = 0
     while true {
@@ -927,7 +1061,9 @@ public actor Orchestrator {
         }
       }
       switch try await postCheck(step, attempt: attempt) {
-      case .done: return .done
+      case .done:
+        if step.action.kind == .openURL, let url = step.action.url, url.hasPrefix("http") { openedURLs.append(url) }
+        return .done
       case .retry: continue
       case .escalate(let reason): return .escalate(reason)
       case .wait: continue  // not produced by postCheck
@@ -957,7 +1093,7 @@ public actor Orchestrator {
       }
       currentApp = app
       await deps.presenter.update(AgentStatus(phase: .checking, activity: text.looking, target: text.target(for: step), mind: .system1))
-      var observation = try await deps.perceiver.observe(app, includeScreenshot: false)
+      var observation = try await observe(app, includeScreenshot: false)
       if observation.blocked { return .failed(text.blocked(app)) }
 
       // Before the action: grounding, risk, precondition in one call.
@@ -970,7 +1106,7 @@ public actor Orchestrator {
       let outline = observation.snapshot.map { deps.candidates.outline(of: $0, excludingPid: deps.ownPid, limit: 40) } ?? []
       let axThin = wantsElement && (candidates?.candidates.isEmpty ?? true)
       if axThin, canUseImages {
-        observation = try await deps.perceiver.observe(app, includeScreenshot: true)
+        observation = try await observe(app, includeScreenshot: true)
       }
       let pre = StateComposer.preCheck(
         step: step, observation: observation, candidates: candidates, outline: outline,
@@ -1020,6 +1156,23 @@ public actor Orchestrator {
         }
       }
 
+      // A toggle already in the state the step asks for: pressing it would undo it (Canvas:
+      // "Modul 3" was open below the fold; the press closed it). Show it instead and finish.
+      if step.action.kind == .press, case .element(_, let element) = target,
+         let state = Self.toggleAlreadyThere(element, wording: [step.intent, step.postcondition, handObjective ?? ""],
+           subject: handObjective ?? step.intent + " " + step.postcondition) {
+        await logEntry(.postCheck, stepId: step.id, reason: "already-there", detail: "\(StateComposer.describe(element)) is \(state)")
+        stats.verifiedChecks = (stats.verifiedChecks ?? 0) + 1
+        if element.actions.contains(where: { $0 == "ScrollToVisible" || $0 == "AXScrollToVisible" }),
+           Self.isOutsideView(element, in: observation) {
+          _ = try? await dispatch(
+            ActionCommand(action: Action(kind: .scroll, direction: .intoView), app: app,
+              windowId: observation.windowId, target: target),
+            stepId: step.id, phase: "reveal")
+        }
+        return .done
+      }
+
       // A target outside the visible part of the window: show it first, then look again. The
       // user sees what happens, and System 1 can check whether the result is already there.
       if !revealed, step.action.kind != .scroll, case .element(_, let element) = target,
@@ -1046,20 +1199,20 @@ public actor Orchestrator {
       }
       if policy.needsConfirmation(planRisk: step.risk, riskProbability: r1[StateComposer.QuestionID.risk]?.yesProbability) {
         await deps.presenter.update(AgentStatus(phase: .confirming, activity: text.confirm, target: step.intent))
-        guard await deps.presenter.confirm(text.confirmPrompt(step)) else { return .declined }
+        guard await askUser({ await deps.presenter.confirm(text.confirmPrompt(step)) }) else { return .declined }
       }
 
       // Act.
       try Task.checkCancellation()
       await deps.presenter.update(AgentStatus(phase: .acting, activity: text.activity(for: step.action), target: text.target(for: step, resolved: target), mind: .system1))
-      if let point = target.centerPoint { await deps.presenter.pointAt(point, click: false, windowId: observation.windowId) }
+      if let point = target.centerPoint { await pointAt(point, click: false, windowId: observation.windowId, stepId: step.id) }
       var outcomeUnknown = false
       var dispatched = false
       do {
         let report = try await dispatch(
           ActionCommand(action: step.action, app: app, windowId: observation.windowId, target: target), stepId: step.id)
         dispatched = report.dispatched
-        if let point = target.centerPoint { await deps.presenter.pointAt(point, click: true, windowId: observation.windowId) }
+        if let point = target.centerPoint { await pointAt(point, click: true, windowId: observation.windowId, stepId: step.id) }
       } catch let error as ActuationError {
         if error.mayHaveDispatched {
           // §8.11: never blindly repeat; check what happened instead.
@@ -1087,7 +1240,7 @@ public actor Orchestrator {
           return .escalate(.actionOutcomeUnknown)
         }
       }
-      switch try await postCheck(step, attempt: attempt, retryable: !outcomeUnknown, target: target) {
+      switch try await postCheck(step, attempt: attempt, retryable: !outcomeUnknown, target: target, before: observation) {
       case .done: return .done
       case .retry: continue
       case .escalate(let reason): return .escalate(outcomeUnknown ? .actionOutcomeUnknown : reason)
@@ -1099,7 +1252,7 @@ public actor Orchestrator {
   private func speculate(_ write: SpeculativeFieldWrite, after step: Step, app: AppRef, window: Int?) async throws
     -> SpeculativeFieldWrite.Outcome {
     guard let window else { return .sequential }
-    let view = try await deps.perceiver.observe(app, includeScreenshot: canUseImages && settings.postCheckScreenshot)
+    let view = try await observe(app, includeScreenshot: canUseImages && settings.postCheckScreenshot)
     guard let field = write.field(in: view, window: window), field.value == write.original else {
       return .sequential
     }
@@ -1150,14 +1303,14 @@ public actor Orchestrator {
   private func restore(_ write: SpeculativeFieldWrite, app: AppRef, window: Int, acceptUnchanged: Bool = true) async throws
     -> SpeculativeFieldWrite.Outcome {
     do {
-      let view = try await deps.perceiver.observe(app, includeScreenshot: false)
+      let view = try await observe(app, includeScreenshot: false)
       guard let field = write.field(in: view, window: window) else { return .unknown }
       if field.value == write.original { return acceptUnchanged ? .sequential : .unknown }
       guard field.value == write.action.value else { return .unknown }
       let report = try await dispatch(
         ActionCommand(action: Action(kind: .setValue, value: write.original), app: app, windowId: window, target: field.target),
         stepId: write.successor.id, phase: "speculative-rollback")
-      let restored = try await deps.perceiver.observe(app, includeScreenshot: false)
+      let restored = try await observe(app, includeScreenshot: false)
       guard report.dispatched, write.field(in: restored, window: window)?.value == write.original else { return .unknown }
       return .sequential
     } catch {
@@ -1170,9 +1323,12 @@ public actor Orchestrator {
   /// `budget` replaces `maxWaitSeconds`; `keepLooking` polls an unmet result until the budget ends.
   private func postCheck(
     _ step: Step, attempt: Int, retryable: Bool = true, target: ResolvedTarget = .none,
-    budget: Duration? = nil, keepLooking: Bool = false
+    budget: Duration? = nil, keepLooking: Bool = false, before: AppObservation? = nil
   ) async throws -> EscalationPolicy.PostAction {
     var uncertainWaits = 0
+    // The first look reported an unsure anomaly: the next one asks the stricter question.
+    var anomalyRechecked = false
+    var anomalyWaiting = false
     let maxWait = budget ?? Duration.seconds(settings.maxWaitSeconds.isFinite ? min(120, max(0, settings.maxWaitSeconds)) : 10)
     let loadingDeadline = ContinuousClock.now.advanced(by: maxWait)
     var delay = Duration.seconds(settings.settleDelay.isFinite ? min(1, max(0.05, settings.settleDelay)) : 0.15)
@@ -1196,13 +1352,17 @@ public actor Orchestrator {
       try Task.checkCancellation()
       await deps.presenter.update(AgentStatus(phase: .checking, activity: text.verifying, target: text.target(for: step), mind: .system1))
       let previous = previousView
+      let strict = anomalyWaiting
+      if anomalyWaiting { anomalyRechecked = true }
       let observation: PostObservation?
       if maxWait == .zero {
-        observation = try await inspectPostAction(step, target: target, previous: previous)
+        observation = try await inspectPostAction(step, target: target, previous: previous, before: before, strictAnomaly: strict)
       } else {
         do {
           observation = try await withThrowingTaskGroup(of: PostObservation?.self) { group in
-            group.addTask { try await self.inspectPostAction(step, target: target, previous: previous) }
+            group.addTask {
+              try await self.inspectPostAction(step, target: target, previous: previous, before: before, strictAnomaly: strict)
+            }
             group.addTask {
               try await Task.sleep(until: loadingDeadline, clock: .continuous)
               throw PostCheckTimeout()
@@ -1220,6 +1380,11 @@ public actor Orchestrator {
       guard let observation else { return .escalate(.postconditionFailed) }
       let stillChanging = observation.changing
       previousView = observation.view
+      if case .met(let fact) = observation.verified {
+        stats.verifiedChecks = (stats.verifiedChecks ?? 0) + 1
+        await logEntry(.postCheck, stepId: step.id, reason: "verified", detail: fact)
+        return .done
+      }
       let r2 = observation.result
       let nextChoice: String? = if case .choice(let c, _, _)? = r2[StateComposer.QuestionID.next] { c } else { nil }
       let doneProbability: Double? =
@@ -1234,7 +1399,9 @@ public actor Orchestrator {
         intent: r2[StateComposer.QuestionID.intent]?.yesProbability,
         settles: step.action.kind != .scroll,
         maxAttempts: step.action.kind == .scroll ? max(policy.thresholds.maxAttempts, 5) : nil,
-        keepLooking: keepLooking)
+        keepLooking: keepLooking, anomalyRechecked: anomalyRechecked)
+      let anomaly = r2[StateComposer.QuestionID.anomaly]?.yesProbability ?? 0
+      anomalyWaiting = verdict == .wait && anomaly > policy.thresholds.anomaly && !anomalyRechecked
       let unmet = verdict == .retry || verdict == .escalate(.postconditionFailed)
       let loading = nextChoice == "wait" || (unmet && stillChanging && step.action.kind != .scroll)
       // The result is visible but System 1 sees the app still loading: the next step would act
@@ -1244,7 +1411,16 @@ public actor Orchestrator {
       let early = verdict == .retry && totalDelay < retryObservation
       if settling || (verdict == .done && reachedWhileLoading) { reachedWhileLoading = true }
       let finalVerdict: EscalationPolicy.PostAction
-      if settling {
+      if case .opened(let fact) = observation.verified, (verdict != .done && verdict != .escalate(.anomaly)) || settling {
+        // The app or page is there (facts say so): only loading may keep the check going.
+        if nextChoice == "wait", loadingOpen {
+          finalVerdict = .wait
+        } else {
+          stats.verifiedChecks = (stats.verifiedChecks ?? 0) + 1
+          await logEntry(.postCheck, stepId: step.id, reason: "verified", detail: fact)
+          return .done
+        }
+      } else if settling {
         finalVerdict = loadingOpen ? .wait : .done
       } else if verdict == .wait || (unmet && loading) {
         finalVerdict = loadingOpen ? .wait : .escalate(loading ? .loadingTimedOut : .postconditionFailed)
@@ -1299,17 +1475,19 @@ public actor Orchestrator {
     let result: DecisionResult
     let view: [String]
     let changing: Bool
+    var verified: StateVerifier.Verdict = .unknown
   }
 
-  private func inspectPostAction(_ step: Step, target: ResolvedTarget, previous: [String]?) async throws
-    -> PostObservation? {
+  private func inspectPostAction(
+    _ step: Step, target: ResolvedTarget, previous: [String]?, before: AppObservation? = nil, strictAnomaly: Bool = false
+  ) async throws -> PostObservation? {
     guard let app = await activeApp() else { return nil }
-    var observation = try await deps.perceiver.observe(
+    var observation = try await observe(
       app, includeScreenshot: canUseImages && settings.postCheckScreenshot)
     if observation.blocked { return nil }
     if observation.screenshot == nil, (observation.snapshot?.elements.count ?? 0) < 3, canUseImages {
       try Task.checkCancellation()
-      observation = try await deps.perceiver.observe(app, includeScreenshot: true)
+      observation = try await observe(app, includeScreenshot: true)
     }
     guard !observation.blocked else { return nil }
     let outline = observation.snapshot.map {
@@ -1317,10 +1495,15 @@ public actor Orchestrator {
     } ?? []
     let view = [observation.windowTitle ?? observation.snapshot?.windowTitle ?? ""] + outline
     let changing = previous.map { $0 != view } ?? false
+    // Facts first: a proven effect with nothing to load needs no model judgment.
+    let verified = StateVerifier.verify(step: step, target: target, before: before, after: observation)
+    if case .met = verified {
+      return PostObservation(result: DecisionResult(answers: [:], answeredBy: "verifier", usage: nil, latency: .zero), view: view, changing: changing, verified: verified)
+    }
     let request = StateComposer.postCheck(step: step, observation: observation, outline: outline,
-      changing: changing, resolved: target)
+      changing: changing, resolved: target, strictAnomaly: strictAnomaly)
     let result = try await decide(request, step: step, phase: "post")
-    return PostObservation(result: result, view: view, changing: changing)
+    return PostObservation(result: result, view: view, changing: changing, verified: verified)
   }
 
   /// Whether a step may be sent again when its postcondition looks unmet. Typing, shortcuts and
@@ -1364,7 +1547,7 @@ public actor Orchestrator {
     }
     guard !text.isEmpty, !before.contains(text) else { return }
     try await tracedWait(.milliseconds(150), stepId: step.id, reason: "type-readback")
-    let view = try await deps.perceiver.observe(app, includeScreenshot: false)
+    let view = try await observe(app, includeScreenshot: false)
     guard !view.blocked, let field = SpeculativeFieldWrite.sameField(as: element, in: view.snapshot),
           field.value == before, let snapshotId = view.snapshot?.snapshotId else { return }
     await logEntry(.postCheck, stepId: step.id, reason: "type-fallback",
@@ -1383,13 +1566,62 @@ public actor Orchestrator {
     }
   }
 
-  /// True when the element's center lies outside the window's frame (scrolled out of view).
+  /// True when the element's center lies outside the visible area: the window's frame, cut to
+  /// the nearest scroll area around the element (a web page's content ends above the window's
+  /// bottom edge when a status bar or panel is below it).
   static func isOutsideView(_ element: DriverElement, in observation: AppObservation) -> Bool {
     guard let frame = element.frame, frame.width > 0, frame.height > 0 else { return false }
     let window = observation.snapshot?.elements.first { $0.role == "AXWindow" }?.frame ?? observation.screenshot?.frame
-    guard let window, window.width > 0, window.height > 0 else { return false }
+    guard var visible = window, visible.width > 0, visible.height > 0 else { return false }
+    if let area = scrollArea(around: element, in: observation.snapshot)?.frame, area.width > 0, area.height > 0 {
+      let left = max(visible.x, area.x), top = max(visible.y, area.y)
+      let right = min(visible.x + visible.width, area.x + area.width)
+      let bottom = min(visible.y + visible.height, area.y + area.height)
+      if right > left, bottom > top { visible = DriverRect(x: left, y: top, width: right - left, height: bottom - top) }
+    }
     let x = frame.x + frame.width / 2, y = frame.y + frame.height / 2
-    return x < window.x || x > window.x + window.width || y < window.y || y > window.y + window.height
+    return x < visible.x || x > visible.x + visible.width || y < visible.y || y > visible.y + visible.height
+  }
+
+  static func scrollArea(around element: DriverElement, in snapshot: DriverSnapshotResult?) -> DriverElement? {
+    guard let snapshot else { return nil }
+    let byIndex = Dictionary(snapshot.elements.map { ($0.index, $0) }, uniquingKeysWith: { a, _ in a })
+    var seen: Set<Int> = [element.index]
+    var parent = element.parentIndex.flatMap { byIndex[$0] }
+    while let p = parent, seen.insert(p.index).inserted {
+      if p.role == "AXScrollArea" { return p }
+      parent = p.parentIndex.flatMap { byIndex[$0] }
+    }
+    return nil
+  }
+
+  static let openWords = ["öffne", "öffnen", "geöffnet", "aufklapp", "ausklapp", "aufgeklappt", "ausgeklappt", "aufmach",
+    "zeige", "zeig ", "expand", "open", "show", "unfold"]
+  static let closeWords = ["schließ", "schliess", "geschlossen", "zuklapp", "einklapp", "zugeklappt", "eingeklappt", "zumach",
+    "verberg", "ausblend", "collapse", "close", "hide", "fold"]
+  static let enableWords = ["aktivier", "einschalt", "anschalt", "ankreuz", "anhak", "enable", "turn on"]
+  static let disableWords = ["deaktivier", "ausschalt", "abschalt", "abwähl", "disable", "turn off", "uncheck"]
+
+  /// The state a toggle already has when the step's wording asks for exactly that state, nil
+  /// otherwise (unknown state, or no clear wording).
+  /// `subject` must name the element (a word of its label), so an unrelated toggle the step
+  /// happens to press (a sort header reporting "collapsed") is not taken for the one meant.
+  static func toggleAlreadyThere(_ element: DriverElement, wording: [String], subject: String) -> String? {
+    let label = Set(HandRouting.keywords(in: element.label ?? ""))
+    guard !label.isEmpty, !label.isDisjoint(with: HandRouting.keywords(in: subject)) else { return nil }
+    let text = wording.joined(separator: " ").lowercased() + " "
+    func says(_ words: [String]) -> Bool { words.contains { text.contains($0) } }
+    if let expanded = element.expanded {
+      let opens = says(openWords), closes = says(closeWords)
+      if expanded, opens, !closes { return "already expanded" }
+      if !expanded, closes, !opens { return "already collapsed" }
+    }
+    if StateVerifier.toggleRoles.contains(element.role), element.role != "AXRadioButton", let value = element.value {
+      let enables = says(enableWords), disables = says(disableWords)
+      if value == "1", enables, !disables { return "already on" }
+      if value == "0", disables, !enables { return "already off" }
+    }
+    return nil
   }
 
   /// Precondition probability below which a missing target is waited for before a box is tried.
@@ -1399,7 +1631,7 @@ public actor Orchestrator {
     -> DriverRect? {
     guard canUseImages, deps.decision.capabilities.supports(.box(imageRef: "")) else { return nil }
     let withShot =
-      observation.screenshot != nil ? observation : try await deps.perceiver.observe(app, includeScreenshot: true)
+      observation.screenshot != nil ? observation : try await observe(app, includeScreenshot: true)
     guard !withShot.blocked, withShot.windowId == observation.windowId,
       let request = StateComposer.boxCheck(step: step, observation: withShot), let shot = withShot.screenshot else {
       return nil
@@ -1414,6 +1646,37 @@ public actor Orchestrator {
   private static func milliseconds(since start: ContinuousClock.Instant) -> Double {
     let elapsed = ContinuousClock.now - start
     return Double(elapsed.components.seconds) * 1000 + Double(elapsed.components.attoseconds) / 1e15
+  }
+
+  /// Snapshot (and screenshot) of the app, timed in the log.
+  private func observe(_ app: AppRef, includeScreenshot: Bool) async throws -> AppObservation {
+    let time = Date()
+    let start = ContinuousClock.now
+    let observation = try await deps.perceiver.observe(app, includeScreenshot: includeScreenshot)
+    let elements = observation.snapshot?.elements.count ?? 0
+    await deps.log?.append(DecisionLogEntry(time: time, taskId: taskId, kind: .observe,
+      latencyMs: Self.milliseconds(since: start),
+      detail: "\(app.displayName): \(elements) elements\(observation.screenshot != nil ? " + screenshot" : "")"))
+    return observation
+  }
+
+  /// A question to the user (confirm a step or command, keep trying): the time it waited is logged.
+  private func askUser(_ ask: () async -> Bool) async -> Bool {
+    let time = Date()
+    let start = ContinuousClock.now
+    let answer = await ask()
+    await deps.log?.append(DecisionLogEntry(time: time, taskId: taskId, kind: .wait,
+      latencyMs: Self.milliseconds(since: start), reason: "user", detail: answer ? "yes" : "no"))
+    return answer
+  }
+
+  /// The visible cursor's move (and click animation), timed in the log.
+  private func pointAt(_ point: DriverPoint, click: Bool, windowId: Int?, stepId: String) async {
+    let time = Date()
+    let start = ContinuousClock.now
+    await deps.presenter.pointAt(point, click: click, windowId: windowId)
+    await deps.log?.append(DecisionLogEntry(time: time, taskId: taskId, kind: .wait, stepId: stepId,
+      latencyMs: Self.milliseconds(since: start), reason: click ? "cursor-click" : "cursor"))
   }
 
   private func tracedWait(_ interval: Duration, stepId: String, reason: String) async throws {
@@ -1533,7 +1796,7 @@ public actor Orchestrator {
     context.memories = await memoryNotes(app: front?.displayName)
     context.earlier = earlier
     guard let front, front.pid != deps.ownPid else { return context }
-    let observation = try await deps.perceiver.observe(front, includeScreenshot: includeScreenshot && settings.sendScreenshots)
+    let observation = try await observe(front, includeScreenshot: includeScreenshot && settings.sendScreenshots)
     guard !observation.blocked else { return context }
     context.windowTitle = observation.windowTitle ?? observation.snapshot?.windowTitle
     context.visibleElements = observation.snapshot.map { deps.candidates.outline(of: $0, excludingPid: deps.ownPid, limit: 80) } ?? []

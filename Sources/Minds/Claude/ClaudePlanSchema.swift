@@ -408,6 +408,11 @@ enum ClaudePlanSchema {
     - "This folder"/"dieser Ordner" is the working folder. If Finder showed none and the goal \
     needs one, the working folder is the home folder: ask nothing, use what fits or finish \
     with a summary that says which folder is meant.
+    - Finding files: one `mdfind -name "word"` (Spotlight, fast, includes OneDrive and \
+    iCloud folders); never `find` over the home folder, it takes many seconds. Combine words \
+    with `| grep -i`.
+    - Opening a file: `open "path"` already brings its app to the front; do not check or \
+    activate it again with osascript.
     - When a command was refused or failed, take another way or finish with a summary.
     - Finish (empty command) as soon as the goal is reached, with a summary of what changed.
     """
