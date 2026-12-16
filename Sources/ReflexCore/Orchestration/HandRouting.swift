@@ -8,6 +8,8 @@ struct HandRouting {
 
   let actions: [Step]
   let request: DecisionRequest
+  /// For each action, the index of the action that represents its group of equivalent options.
+  let groups: [Int]
 
   init(step: Step, observation: AppObservation?, candidates: CandidateSet?, apps: [String],
        earlier: [String], capabilities: DecisionCapabilities, initial: Bool) {
@@ -25,9 +27,19 @@ struct HandRouting {
     if let url = Self.webURL(in: step.intent) {
       add(Action(kind: .openURL, url: url), postcondition: "The browser shows \(url).")
     }
+    let hints = (step.target?.textHints ?? []).filter { $0.count >= 3 }
+    let listed = candidates?.candidates.filter { candidate in
+      Self.matches(candidate.element.label ?? candidate.label, hints: hints)
+    } ?? []
+    var abstractIndex: Int?
+    var candidateIndex: [Int: String] = [:]
     if let observation, !observation.blocked {
-      for direction in [ScrollDirection.up, .down, .left, .right] {
-        add(Action(kind: .scroll, direction: direction))
+      // Scrolling cannot help when the planned target is already listed: offering it only
+      // splits the answer.
+      if step.target == nil || listed.isEmpty {
+        for direction in [ScrollDirection.up, .down, .left, .right] {
+          add(Action(kind: .scroll, direction: direction))
+        }
       }
       let literal = step.action.text ?? Self.quotedLiteral(step.intent)
       for candidate in candidates?.candidates ?? [] {
@@ -35,17 +47,20 @@ struct HandRouting {
         guard element.enabled != false, element.subrole != "AXSecureTextField" else { continue }
         let name = element.label ?? candidate.label
         let target = TargetSpec(description: name, roleHint: element.role, textHints: [name])
+        candidateIndex[options.count] = candidate.id
         add(.press, target: target)
         if let literal, !literal.isEmpty, !literal.contains(where: { $0.isNewline || $0 == "⏎" }),
            ["AXTextField", "AXTextArea", "AXSearchField"].contains(element.role) {
           add(.type(literal), target: target)
         }
       }
-      if observation.screenshot != nil, capabilities.supports(.box(imageRef: "")) {
-        add(.press, target: TargetSpec(description: step.target?.description ?? step.intent))
+      // One press on the planned target (grounded later, by element or box), not two.
+      if step.target == nil, observation.screenshot != nil, capabilities.supports(.box(imageRef: "")) {
+        add(.press, target: TargetSpec(description: step.intent))
       }
     }
     if let target = step.target, observation?.blocked == false {
+      abstractIndex = options.count
       add(.press, target: target)
       if let literal = step.action.text, !literal.isEmpty,
          !literal.contains(where: { $0.isNewline || $0 == "⏎" }) {
@@ -53,6 +68,21 @@ struct HandRouting {
       }
     }
     actions = Array(options.prefix(max(0, capabilities.maxChoiceOptions - 1)))
+    // Options that press the same element count as one: the planned target and the listed
+    // element(s) matching its text hints. One match: the listed element represents both.
+    // Several: the planned target does, and grounding picks among them later.
+    let kept = options.indices.prefix(max(0, capabilities.maxChoiceOptions - 1))
+    var groups = Array(kept)
+    let listedIDs = Set(listed.map(\.id))
+    let matching = candidateIndex.filter { kept.contains($0.key) && listedIDs.contains($0.value) }.map(\.key).sorted()
+    if let abstractIndex, kept.contains(abstractIndex), !matching.isEmpty {
+      if matching.count == 1 {
+        groups[abstractIndex] = matching[0]
+      } else {
+        for index in matching { groups[index] = abstractIndex }
+      }
+    }
+    self.groups = groups
     let choices = actions.enumerated().map { index, option in
       ChoiceOption("a\(index)", StateComposer.actionSummary(option.action) + (option.target.map { " on \($0.description) (\($0.roleHint ?? "visual target"))" } ?? ""))
     } + [ChoiceOption(Self.deferLabel, "No option safely achieves the entire objective, or multiple actions or reasoning are needed.")]
@@ -83,10 +113,41 @@ struct HandRouting {
             (probabilities[0] ?? (1 - score)) >= policy.thresholds.groundingConfidence
       else { return nil }
     }
-    guard case .accept(let option) = policy.judgeGrounding(result[Self.choiceID], noneLabel: Self.deferLabel),
+    guard case .accept(let option) = policy.judgeGrounding(merged(result[Self.choiceID]), noneLabel: Self.deferLabel),
           option.first == "a", let index = Int(option.dropFirst()), actions.indices.contains(index)
     else { return nil }
     return actions[index]
+  }
+
+  /// Probability of deferring to System 2, when Jev answered the choice.
+  func deferProbability(_ result: DecisionResult) -> Double? {
+    guard case .choice(_, _, let probabilities)? = result[Self.choiceID] else { return nil }
+    return probabilities[Self.deferLabel] ?? 0
+  }
+
+  /// The choice answer with equivalent options' probabilities added to their representative.
+  func merged(_ answer: Answer?) -> Answer? {
+    guard case .choice(let choice, let confidence, let probabilities)? = answer, !probabilities.isEmpty else {
+      return answer
+    }
+    var sums: [String: Double] = [:]
+    for (label, probability) in probabilities {
+      if label.first == "a", let index = Int(label.dropFirst()), groups.indices.contains(index) {
+        sums["a\(groups[index])", default: 0] += probability
+      } else {
+        sums[label, default: 0] += probability
+      }
+    }
+    guard let top = sums.max(by: { $0.value < $1.value || ($0.value == $1.value && $0.key > $1.key) }) else {
+      return answer
+    }
+    // The model's own pick stays when merging changes nothing.
+    if sums == probabilities { return .choice(choice: choice, confidence: confidence, probabilities: probabilities) }
+    return .choice(choice: top.key, confidence: top.value, probabilities: sums)
+  }
+
+  static func matches(_ name: String, hints: [String]) -> Bool {
+    hints.contains { name.range(of: $0, options: [.caseInsensitive, .diacriticInsensitive]) != nil }
   }
 
   private static func explicitAppName(in request: String) -> String? {

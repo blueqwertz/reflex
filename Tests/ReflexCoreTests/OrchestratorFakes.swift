@@ -85,6 +85,9 @@ actor ScriptedDecision: DecisionModel {
   var grounding: Answer = .choice(choice: "e1", confidence: 0.97, probabilities: ["e1": 0.97, "e2": 0.02, "none": 0.01])
   var risk = 0.05
   var precondition = 0.95
+  /// Consumed one per pre-check before falling back to `grounding` / `precondition`.
+  var groundings: [Answer] = []
+  var preconditions: [Double] = []
   var box: Answer?
   var readCalendar = 0.0
   var handAnswers: [Answer] = []
@@ -103,6 +106,10 @@ actor ScriptedDecision: DecisionModel {
   func set(grounding: Answer) { self.grounding = grounding }
   func set(risk: Double) { self.risk = risk }
   func set(precondition: Double) { self.precondition = precondition }
+  func set(groundings: [Answer], preconditions: [Double]) {
+    self.groundings = groundings
+    self.preconditions = preconditions
+  }
   func set(box: Answer?) { self.box = box }
   func set(hand: [Answer], difficulty: Answer? = nil) {
     handAnswers = hand
@@ -119,10 +126,13 @@ actor ScriptedDecision: DecisionModel {
     if ids.contains(HandRouting.choiceID), !handAnswers.isEmpty { answers[HandRouting.choiceID] = handAnswers.removeFirst() }
     if ids.contains(HandRouting.difficultyID) { answers[HandRouting.difficultyID] = difficulty }
     if ids.contains(CalendarRead.questionID) { answers[CalendarRead.questionID] = .yesNo(probability: readCalendar) }
-    if ids.contains(StateComposer.QuestionID.grounding) { answers[StateComposer.QuestionID.grounding] = grounding }
+    if ids.contains(StateComposer.QuestionID.grounding) {
+      answers[StateComposer.QuestionID.grounding] = groundings.isEmpty ? grounding : groundings.removeFirst()
+    }
     if ids.contains(StateComposer.QuestionID.risk) { answers[StateComposer.QuestionID.risk] = .yesNo(probability: risk) }
     if ids.contains(StateComposer.QuestionID.precondition) {
-      answers[StateComposer.QuestionID.precondition] = .yesNo(probability: precondition)
+      answers[StateComposer.QuestionID.precondition] = .yesNo(
+        probability: preconditions.isEmpty ? precondition : preconditions.removeFirst())
     }
     if ids.contains(StateComposer.QuestionID.box), let box { answers[StateComposer.QuestionID.box] = box }
     if ids.contains(StateComposer.QuestionID.postcondition) {

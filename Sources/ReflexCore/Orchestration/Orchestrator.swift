@@ -114,6 +114,10 @@ public actor Orchestrator {
   private var shownAnswer: String?
   /// The step that runs is the plan's last (open_app then comes forward, see workInBackground).
   private var isLastStep = false
+  /// Jev's probability for `needs_plan` in the last hand routing.
+  private var lastHandDefer: Double?
+  /// The last escalation came from an uncertain action choice, not from a failed action.
+  private var choiceEscalation = false
   /// Commands a terminal step may run before it gives up.
   static let terminalTurns = 12
   /// Context captured when the panel opened (Phase 7), used if still fresh and the same app is
@@ -297,6 +301,8 @@ public actor Orchestrator {
     var repairs = 0
     /// Repairs allowed before the user is asked whether to keep trying; each "yes" adds a round.
     var repairBudget = settings.maxRepairsPerTask
+    /// Repairs after an unsure action choice (nothing failed) have their own budget.
+    var choiceRepairs = 0
     var executed = 0
     var completed: [String] = []
     var dispatchedSuccessor: String?
@@ -318,6 +324,7 @@ public actor Orchestrator {
         let successor = !isLastStep && executed < settings.maxStepsPerTask
           ? try? fillingGenerated(plan.steps[index + 1]) : nil
         let result: StepResult
+        choiceEscalation = false
         let verifyingSpeculation = dispatchedSuccessor == step.id
         dispatchedSuccessor = nil
         do {
@@ -356,10 +363,13 @@ public actor Orchestrator {
           stats.escalations.append(reason.rawValue)
           await logEntry(.escalation, stepId: step.id, reason: reason.rawValue, detail: lastDecisionSummary.joined(separator: " | "))
           logger.notice("escalation \(reason.rawValue) at step \(step.id)")
-          guard let reasoning = repairs == 0 ? deps.reasoning : (deps.difficultReasoning ?? deps.reasoning) else {
+          let free = choiceEscalation && choiceRepairs < settings.maxRepairsPerTask
+          guard let reasoning = repairs == 0 || free ? deps.reasoning : (deps.difficultReasoning ?? deps.reasoning) else {
             return await finish(.failed(text.failure(reason)), started: started, plan: plan)
           }
-          if repairs >= repairBudget {
+          if free {
+            choiceRepairs += 1
+          } else if repairs >= repairBudget {
             // Out of repairs: the user decides instead of an error ("Weiter versuchen?").
             let reasonText = text.failure(reason)
             await deps.presenter.update(AgentStatus(phase: .confirming, activity: text.stuck, target: reasonText))
@@ -370,13 +380,15 @@ public actor Orchestrator {
             logger.notice("user: keep trying after \(repairs) repairs")
             await logEntry(.reasoning, reason: "continue", detail: "after \(repairs) repairs")
             repairBudget += settings.maxRepairsPerTask
+            repairs += 1
+          } else {
+            repairs += 1
           }
-          repairs += 1
           await deps.presenter.update(AgentStatus(phase: .repairing, activity: text.rethinking, target: step.intent, mind: .system2))
           let repairRequest = RepairRequest(
             userRequest: request, plan: plan, currentStepId: step.id, reason: reason,
             completedStepIds: completed, context: try await reasoningContext(includeScreenshot: true),
-            decisionSummary: lastDecisionSummary, difficult: repairs > 1)
+            decisionSummary: lastDecisionSummary, difficult: !free && repairs > 1)
           var parameters = planParameters(request, context: repairRequest.context)
           parameters["plan"] = TaskTraceDetails.formattedJSON(plan)
           parameters["completed"] = completed.joined(separator: ", ")
@@ -438,6 +450,7 @@ public actor Orchestrator {
 
   private func chooseHandAction(_ step: Step, initial: Bool) async throws -> Step? {
     let capabilities = deps.decision.capabilities
+    lastHandDefer = nil
     guard capabilities.supports(.choice([])) else { return nil }
     await deps.presenter.update(AgentStatus(phase: .checking, activity: text.looking, target: step.intent, mind: .system1))
     var observation: AppObservation?
@@ -457,10 +470,14 @@ public actor Orchestrator {
     guard !routing.actions.isEmpty else { return nil }
     let result = try await decide(routing.request, step: step, phase: initial ? "route" : "delegate")
     try Task.checkCancellation()
+    lastHandDefer = routing.deferProbability(result)
     let selected = routing.selected(result, policy: policy)
     if initial, selected != nil { currentApp = observation?.app }
     return selected
   }
+
+  /// `needs_plan` probability from which an unsure delegated step goes to System 2 directly.
+  static let handDeferForPlan = 0.5
 
   // MARK: - One step
 
@@ -477,15 +494,25 @@ public actor Orchestrator {
     switch step.action.kind {
     case .delegate:
       do {
-        guard let action = try await chooseHandAction(step, initial: false) else {
-          return .escalate(.decisionRequested)
+        if let action = try await chooseHandAction(step, initial: false) {
+          return try await runStep(action, successor: successor)
         }
-        return try await runStep(action, successor: successor)
       } catch {
         try Task.checkCancellation()
         lastDecisionSummary.append(String(describing: error))
-        return .escalate(.decisionRequested)
       }
+      // System 1 before System 2: an unsure pick among many options does not mean the planned
+      // target is unreachable. Ground it directly (element, then box) unless Jev wants a plan.
+      if let target = step.target, (lastHandDefer ?? 0) < Self.handDeferForPlan {
+        let direct = Step(
+          id: step.id, intent: step.intent, action: step.action.text.map { .type($0) } ?? .press, target: target,
+          precondition: step.precondition, postcondition: step.postcondition, risk: step.risk)
+        await logEntry(.escalation, stepId: step.id, reason: "hand-direct",
+          detail: "uncertain action choice; grounding the planned target")
+        return try await runStep(direct, successor: successor)
+      }
+      choiceEscalation = true
+      return .escalate(.decisionRequested)
     case .wait:
       await deps.presenter.update(AgentStatus(phase: .acting, activity: text.waiting, target: step.intent, mind: .system1))
       try await tracedWait(.seconds(step.action.seconds ?? 1), stepId: step.id, reason: "planned")
@@ -780,6 +807,10 @@ public actor Orchestrator {
 
   private func runUIStep(_ step: Step, successor: Step?) async throws -> StepResult {
     var attempt = 0
+    // Time spent waiting for a target that is not listed yet while the screen is not ready.
+    var targetWait: Duration = .zero
+    var targetDelay = Duration.milliseconds(300)
+    let targetBudget = Duration.seconds(settings.maxWaitSeconds.isFinite ? min(120, max(0, settings.maxWaitSeconds)) : 10)
     // An earlier attempt acted and was judged unmet: its result may have appeared since.
     var actedBefore = false
     while true {
@@ -826,8 +857,21 @@ public actor Orchestrator {
           }
           target = .element(snapshotId: snapshotId, element: candidate.element)
         case .uncertain(let reason):
-          // §6.4: first a box on the screenshot, then System 2.
-          guard let bounds = try await locateByBox(step, app: app, observation: observation) else {
+          // The target is not listed and the screen is not ready for the step (often still
+          // loading): look again instead of clicking at a guessed position.
+          let ready = r1[StateComposer.QuestionID.precondition]?.yesProbability ?? 1
+          if !axThin, ready < Self.boxPrecondition, targetWait < targetBudget {
+            let interval = min(targetDelay, targetBudget - targetWait)
+            try await tracedWait(interval, stepId: step.id, reason: "target-missing")
+            targetWait += interval
+            targetDelay = min(targetDelay * 2, .seconds(2))
+            attempt -= 1
+            continue
+          }
+          // §6.4: first a box on the screenshot, then System 2. A box for an element the
+          // accessibility tree does not list needs more confidence.
+          let minimum = !axThin && reason == .noMatchingElement ? EscalationPolicy.unlistedBoxConfidence : 0
+          guard let bounds = try await locateByBox(step, app: app, observation: observation, minimum: minimum) else {
             return .escalate(reason)
           }
           target = .box(bounds)
@@ -966,6 +1010,18 @@ public actor Orchestrator {
     // What the previous check saw. A screen that still changes between two checks is still
     // loading, whatever System 1 says about the single picture it saw.
     var previousView: [String]?
+    // The step's result was already seen, but the screen was still loading.
+    var reachedWhileLoading = false
+    // A pressed link or a guessed position may start a navigation: the first picture right after
+    // the press usually still shows the old page. Give it a moment, and do not believe "no
+    // effect" before the page had time to change.
+    let navigates = Self.mayNavigate(step, target: target)
+    let retryObservation: Duration = navigates || step.action.kind == .key ? Self.minimumRetryObservation : .zero
+    if navigates, maxWait > .zero {
+      let interval = min(Self.navigationDelay, maxWait)
+      try await tracedWait(interval, stepId: step.id, reason: "navigation")
+      totalDelay += interval
+    }
     while true {
       try Task.checkCancellation()
       await deps.presenter.update(AgentStatus(phase: .checking, activity: text.verifying, target: text.target(for: step), mind: .system1))
@@ -987,8 +1043,8 @@ public actor Orchestrator {
         } catch is PostCheckTimeout {
           try Task.checkCancellation()
           await logEntry(.postCheck, stepId: step.id, reason: EscalationReason.loadingTimedOut.rawValue,
-            detail: "Post-check deadline reached")
-          return .escalate(.loadingTimedOut)
+            detail: reachedWhileLoading ? "Post-check deadline reached; result seen before" : "Post-check deadline reached")
+          return reachedWhileLoading ? .done : .escalate(.loadingTimedOut)
         }
       }
       guard let observation else { return .escalate(.postconditionFailed) }
@@ -1010,9 +1066,19 @@ public actor Orchestrator {
         maxAttempts: step.action.kind == .scroll ? max(policy.thresholds.maxAttempts, 5) : nil)
       let unmet = verdict == .retry || verdict == .escalate(.postconditionFailed)
       let loading = nextChoice == "wait" || (unmet && stillChanging && step.action.kind != .scroll)
+      // The result is visible but System 1 sees the app still loading: the next step would act
+      // on a half-built screen. Keep looking until it settles or the budget ends, then go on.
+      let settling = verdict == .done && nextChoice == "wait" && step.action.kind != .scroll
+      // "No effect" right after a press that may navigate is often the old page still showing.
+      let early = verdict == .retry && totalDelay < retryObservation
+      if settling || (verdict == .done && reachedWhileLoading) { reachedWhileLoading = true }
       let finalVerdict: EscalationPolicy.PostAction
-      if verdict == .wait || (unmet && loading) {
+      if settling {
+        finalVerdict = loadingOpen ? .wait : .done
+      } else if verdict == .wait || (unmet && loading) {
         finalVerdict = loadingOpen ? .wait : .escalate(loading ? .loadingTimedOut : .postconditionFailed)
+      } else if early, loadingOpen {
+        finalVerdict = .wait
       } else {
         finalVerdict = verdict
       }
@@ -1030,6 +1096,10 @@ public actor Orchestrator {
       totalDelay += interval
       delay = min(delay * 2, .seconds(2))
       if ContinuousClock.now >= loadingDeadline || totalDelay >= maxWait {
+        if reachedWhileLoading {
+          await logEntry(.postCheck, stepId: step.id, reason: "loading", detail: "Polling budget exhausted; result seen before")
+          return .done
+        }
         let reason: EscalationReason = loading ? .loadingTimedOut : .postconditionFailed
         await logEntry(.postCheck, stepId: step.id, reason: reason.rawValue, detail: "Polling budget exhausted")
         return .escalate(reason)
@@ -1038,6 +1108,21 @@ public actor Orchestrator {
   }
 
   private struct PostCheckTimeout: Error {}
+
+  /// Wait before the first post-check of a press that may start a navigation.
+  static let navigationDelay = Duration.milliseconds(600)
+  /// Observation time before "the action had no effect" leads to a retry.
+  static let minimumRetryObservation = Duration.seconds(1)
+
+  /// Presses on links, or at a position found by box (unknown element), may load a new page.
+  static func mayNavigate(_ step: Step, target: ResolvedTarget) -> Bool {
+    guard step.action.kind == .press else { return false }
+    switch target {
+    case .element(_, let element): return element.role == "AXLink" || element.subrole == "AXLink"
+    case .box, .point: return true
+    case .none: return false
+    }
+  }
 
   private struct PostObservation: Sendable {
     let result: DecisionResult
@@ -1088,7 +1173,11 @@ public actor Orchestrator {
     settings.sendScreenshots && deps.decision.capabilities.supportsImages
   }
 
-  private func locateByBox(_ step: Step, app: AppRef, observation: AppObservation) async throws -> DriverRect? {
+  /// Precondition probability below which a missing target is waited for before a box is tried.
+  static let boxPrecondition = 0.8
+
+  private func locateByBox(_ step: Step, app: AppRef, observation: AppObservation, minimum: Double = 0) async throws
+    -> DriverRect? {
     guard canUseImages, deps.decision.capabilities.supports(.box(imageRef: "")) else { return nil }
     let withShot =
       observation.screenshot != nil ? observation : try await deps.perceiver.observe(app, includeScreenshot: true)
@@ -1097,7 +1186,7 @@ public actor Orchestrator {
       return nil
     }
     let result = try await decide(request, step: step, phase: "box")
-    guard let box = policy.acceptBox(result[StateComposer.QuestionID.box]) else { return nil }
+    guard let box = policy.acceptBox(result[StateComposer.QuestionID.box], minimum: minimum) else { return nil }
     return shot.bounds(for: box)
   }
 

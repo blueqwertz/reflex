@@ -45,10 +45,15 @@ public struct EscalationPolicy: Sendable, Equatable {
     return .accept(choice)
   }
 
+  /// Box confidence needed when System 1 said no listed element is the target: the box then
+  /// looks for something the accessibility tree does not show, which is often not there yet.
+  public static let unlistedBoxConfidence = 0.75
+
   /// A located box is usable when it is valid and confident enough (a missing confidence is not).
-  public func acceptBox(_ answer: Answer?) -> NormalizedBox? {
+  /// `minimum` raises the configured threshold, never lowers it.
+  public func acceptBox(_ answer: Answer?, minimum: Double = 0) -> NormalizedBox? {
     guard case .box(let box, let confidence)? = answer, box.isValid, box.left < box.right, box.top < box.bottom,
-      let confidence, confidence >= thresholds.boxConfidence
+      let confidence, confidence >= max(thresholds.boxConfidence, minimum)
     else { return nil }
     return box
   }
