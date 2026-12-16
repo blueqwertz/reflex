@@ -132,7 +132,7 @@ struct SettingsView: View {
       modelPicker("System 1 (Entscheidung)", role: "decision", path: \.decision, template: ReflexSettings.defaultDecision)
       TextField("Modell-ID System 1 (frei)", text: $model.settings.decision.modelId)
       ModelChooser(
-        title: "Schneller Planer", role: "planner", offLabel: "Aus (System 2 plant)", model: model,
+        title: "Standard für Diktatkorrektur und direkte Antworten", role: "planner", offLabel: "Aus", model: model,
         selection: $model.settings.planner)
       ModelChooser(
         title: "System 2 (Planen, Reparieren)", role: "reasoning", offLabel: nil, model: model,
@@ -257,6 +257,9 @@ struct SettingsView: View {
       Toggle("Bildschirmfotos an die Modelle senden", isOn: $model.settings.sendScreenshots)
       Toggle("Bildschirmfoto auch beim ersten Plan (langsamer)", isOn: $model.settings.planScreenshot)
       Toggle("Erfolg jedes Schritts auch am Bildschirmfoto prüfen (Jev)", isOn: $model.settings.postCheckScreenshot)
+      Stepper(value: $model.settings.maxWaitSeconds, in: 0...120, step: 1) {
+        Text("Maximale Ladezeit pro Aktion · \(model.settings.maxWaitSeconds.formatted()) s")
+      }
       Toggle("Gelungene Pläne wiederverwenden (gleicher Befehl, gleiche App)", isOn: $model.settings.planCache)
       Toggle("Bildschirmfotos im Protokoll speichern (für Replay)", isOn: $model.settings.logImages)
       Section("Gesperrte Apps (nie etwas senden)") {
