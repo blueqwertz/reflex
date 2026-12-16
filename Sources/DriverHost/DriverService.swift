@@ -84,9 +84,10 @@ public actor DriverService {
     return r
   }
 
-  public func prepare(_ target: DriverTarget, webAccessibility: Bool, keepAlive: Bool) async throws(DriverClientFailure) -> DriverPrepareResult {
+  public func prepare(_ target: DriverTarget, webAccessibility: Bool, keepAlive: Bool, skipWebTreeWait: Bool? = nil) async throws(DriverClientFailure) -> DriverPrepareResult {
     guard case .prepare(let r) = try await send(
-      .prepare(DriverPrepareRequest(target: target, enableWebAccessibility: webAccessibility, occlusionKeepAlive: keepAlive)),
+      .prepare(DriverPrepareRequest(target: target, enableWebAccessibility: webAccessibility, occlusionKeepAlive: keepAlive,
+        skipWebTreeWait: skipWebTreeWait)),
       timeout: timeouts.read)
     else { throw .malformed("expected prepare") }
     return r

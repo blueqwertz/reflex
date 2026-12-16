@@ -62,6 +62,7 @@ enum StateVerifier {
       }
       return .unknown
     case .type:
+      guard !step.expectsResults else { return .unknown }
       guard case .element(_, let element) = target, var text = step.action.text, !text.isEmpty,
             let now = sameElement(element, in: after.snapshot), let value = now.value, !now.valueTruncated
       else { return .unknown }
@@ -103,5 +104,12 @@ enum StateVerifier {
   static func withScheme(_ address: String) -> String {
     let trimmed = address.trimmingCharacters(in: .whitespaces)
     return trimmed.contains("://") ? trimmed : "https://" + trimmed
+  }
+}
+
+extension Step {
+  var expectsResults: Bool {
+    let words = postcondition.lowercased()
+    return ["suchergebnis", "treffer", "search results", "matching results", "result list"].contains(where: words.contains)
   }
 }

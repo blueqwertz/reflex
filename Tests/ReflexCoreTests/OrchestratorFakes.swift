@@ -43,6 +43,7 @@ actor FakePerceiver: Perceiver {
   private(set) var observations = 0
   private var snapshotCounter = 0
   private var draftValues: [String] = []
+  func setApp(_ newApp: AppRef) { app = newApp }
   func simulateDraft(_ values: [String]) { draftValues = values }
 
   init(blocked: Bool = false, screenshot: Screenshot? = nil) {
@@ -87,6 +88,9 @@ actor FakeActuator: Actuator {
     commands.append(command)
     if !errors.isEmpty, let error = errors.removeFirst() { throw error }
     if command.action.kind == .openApp {
+      if command.action.bundleId == SearchPolicy.bundleId {
+        return ActionReport(route: "workspace", dispatched: true, app: AppRef(pid: 400, bundleId: SearchPolicy.bundleId, name: "Spotify"))
+      }
       let app = command.action.bundleId == "net.whatsapp.WhatsApp"
         ? AppRef(pid: 400, bundleId: command.action.bundleId, name: "WhatsApp") : notesApp
       return ActionReport(route: "workspace", dispatched: true, app: app)
@@ -123,6 +127,8 @@ actor ScriptedDecision: DecisionModel {
       maxChoiceOptions: 255, maxScoreLevels: 10, supportsImages: supportsImages, imageSideRange: 280...1568)
   }
 
+  private var frames: [[String: Answer]] = []
+  func set(frames: [[String: Answer]]) { self.frames = frames }
   func set(grounding: Answer) { self.grounding = grounding }
   func set(risk: Double) { self.risk = risk }
   func set(precondition: Double) { self.precondition = precondition }
@@ -142,7 +148,7 @@ actor ScriptedDecision: DecisionModel {
 
   func decide(_ request: DecisionRequest) async throws -> DecisionResult {
     requests.append(request)
-    var answers: [String: Answer] = [:]
+    var answers: [String: Answer] = frames.isEmpty ? [:] : (frames.count == 1 ? frames[0] : frames.removeFirst())
     let ids = Set(request.questions.map(\.id))
     for id in ["recipient", "content"] where ids.contains(id) { answers[id] = .yesNo(probability: 0.99) }
     if ids.contains(HandRouting.choiceID), !handAnswers.isEmpty { answers[HandRouting.choiceID] = handAnswers.removeFirst() }

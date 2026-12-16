@@ -30,7 +30,7 @@ enum WebAccessibility {
   /// Enable the web tree and, for a lazy engine that took the attribute, wait up to 3s for an
   /// `AXWebArea` to appear under the window. An app that took neither attribute is not waited
   /// for: nothing was turned on, so no tree is coming.
-  static func enable(appElement: AXUIElement, window: AXUIElement, pid: pid_t)
+  static func enable(appElement: AXUIElement, window: AXUIElement, pid: pid_t, waitForTree: Bool = true)
     -> DriverWebAccessibilityOutcome
   {
     let took =
@@ -39,6 +39,7 @@ enum WebAccessibility {
       || AXUIElementSetAttributeValue(
         appElement, "AXEnhancedUserInterface" as CFString, kCFBooleanTrue) == .success
     let missing: DriverWebAccessibilityOutcome = took ? .noWebArea : .refused
+    if !waitForTree { return missing }
     guard took, hasLazyWebTree(pid: pid) else {
       return containsWebArea(window) ? .webArea : missing
     }

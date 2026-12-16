@@ -55,7 +55,8 @@ final class DriverEngine: @unchecked Sendable {
     var web: DriverWebAccessibilityOutcome?
     if request.enableWebAccessibility {
       web = WebAccessibility.enable(
-        appElement: resolved.app, window: resolved.window, pid: pid_t(request.target.pid))
+        appElement: resolved.app, window: resolved.window, pid: pid_t(request.target.pid),
+        waitForTree: request.skipWebTreeWait != true)
     }
     var pin: DriverKeepAliveOutcome?
     if request.occlusionKeepAlive {

@@ -119,6 +119,8 @@ public actor Orchestrator {
   private var openedDuringGeneration: (step: Step, result: StepResult)?
   private var draft: DraftPolicy?
   private var draftVerified = false
+  private var navigationComplete = false
+  private var navigationRemaining = false
   private var generated: [String: String] = [:]
   /// Earlier requests of the conversation this one builds on (see `ContextCarry`).
   private var earlier: [String] = []
@@ -180,6 +182,10 @@ public actor Orchestrator {
     do {
       let front = await deps.perceiver.frontmostApp()
       if let outcome = try await runCalendarRead(request, front: front) {
+        return await finish(outcome, started: started, plan: nil)
+      }
+      if let search = SearchPolicy(request), search.noPlayback, draft == nil {
+        let outcome = try await runQuietSearch(search)
         return await finish(outcome, started: started, plan: nil)
       }
       let key = PlanCache.Key(request: request, bundleId: front?.bundleId)
@@ -308,6 +314,14 @@ public actor Orchestrator {
     } catch {
       return await finish(.failed("invalid plan: \(error)"), started: started, plan: plan)
     }
+    if let search = SearchPolicy(request), search.noPlayback, draft == nil {
+      do {
+        let outcome = try await runQuietSearch(search)
+        return await finish(outcome, started: started, plan: nil)
+      } catch {
+        return await finish(Task.isCancelled ? .stopped : .failed(String(describing: error)), started: started, plan: nil)
+      }
+    }
     return await execute(plan: plan, request: request, started: started)
   }
 
@@ -326,6 +340,8 @@ public actor Orchestrator {
     openedDuringGeneration = nil
     draft = DraftPolicy(request)
     draftVerified = false
+    navigationComplete = false
+    navigationRemaining = false
     generated = [:]
     openedURLs = []
     handObjective = nil
@@ -359,6 +375,8 @@ public actor Orchestrator {
         } catch {
           return await finish(.failed(String(describing: error)), started: started, plan: plan)
         }
+        navigationRemaining = draft == nil && !RiskyRequest.matches(request) &&
+          plan.steps[index...].allSatisfy { $0.risk == .none && [.press, .scroll, .wait, .openApp, .openURL].contains($0.action.kind) }
         isLastStep = index == plan.steps.count - 1
         let successor = !isLastStep && executed < settings.maxStepsPerTask
           ? try? fillingGenerated(plan.steps[index + 1]) : nil
@@ -392,6 +410,7 @@ public actor Orchestrator {
           dispatchedSuccessor = successorId
           fallthrough
         case .done:
+          if navigationComplete { return await finish(.succeeded, started: started, plan: plan) }
           completed.append(step.id)
           stats.stepsDone += 1
           index += 1
@@ -550,7 +569,7 @@ public actor Orchestrator {
     }
     let relevant = candidates?.candidates.contains { $0.score > 0 } ?? false
     var launchable: [String]?
-    if let check = deps.appInstalled, let name = HandRouting.explicitAppName(in: step.intent) {
+    if let check = deps.appInstalled, let name = HandRouting.firstAppName(in: step.intent) {
       launchable = await check(name) ? [name] : []
     }
     var knownURLs: [String] = []
@@ -1214,10 +1233,28 @@ public actor Orchestrator {
       if axThin, canUseImages {
         observation = try await observe(app, includeScreenshot: true)
       }
-      let pre = StateComposer.preCheck(
+      var pre = StateComposer.preCheck(
         step: step, observation: observation, candidates: candidates, outline: outline,
         alreadyDoneCheck: actedBefore || revealed)
+      // Bundle these checks with grounding. A visible control alone does not prove its effect.
+      let checkDestination = draft == nil && step.risk == .none && [.press, .scroll, .key].contains(step.action.kind)
+        && step.postcondition.count > 4 && !RiskyRequest.matches(step.intent)
+      if checkDestination {
+        pre.request.questions.append(Question(id: "step_visible", instructions:
+          "Is the exact resulting state already clearly visible? \(step.postcondition) A control, suggestion, input text or old result alone is insufficient. If uncertain answer no.", kind: .yesNo()))
+        if navigationRemaining {
+          pre.request.questions.append(Question(id: "goal_visible", instructions:
+            "Is every part of this navigation request already visibly fulfilled? \(stats.request) Require the actual destination, not a link, typed query, suggestions or a previous result.", kind: .yesNo()))
+        }
+      }
       let r1 = try await decide(pre.request, step: step, phase: "pre")
+      if checkDestination, (r1["step_visible"]?.yesProbability ?? 0) >= 0.96,
+         (r1[StateComposer.QuestionID.risk]?.yesProbability ?? 1) < policy.thresholds.risk {
+        navigationComplete = navigationRemaining && (r1["goal_visible"]?.yesProbability ?? 0) >= 0.98
+        await logEntry(.postCheck, stepId: step.id, reason: "already-there",
+          detail: navigationComplete ? "Navigation goal visible" : "Step result visible")
+        return .done
+      }
       if actedBefore || revealed, let done = r1[StateComposer.QuestionID.postcondition]?.yesProbability,
         done >= policy.thresholds.postcondition
       {
@@ -1596,7 +1633,9 @@ public actor Orchestrator {
       // on a half-built screen. Keep looking until it settles or the budget ends, then go on.
       let settling = verdict == .done && nextChoice == "wait" && step.action.kind != .scroll
       // "No effect" right after a press that may navigate is often the old page still showing.
-      let early = verdict == .retry && totalDelay < retryObservation
+      let delayedText = [.type, .setValue].contains(step.action.kind) && unmet &&
+        totalDelay < .milliseconds(1500) && anomaly <= policy.thresholds.anomaly
+      let early = (verdict == .retry && totalDelay < retryObservation) || delayedText
       if settling || (verdict == .done && reachedWhileLoading) { reachedWhileLoading = true }
       let finalVerdict: EscalationPolicy.PostAction
       if case .opened(let fact) = observation.verified, (verdict != .done && verdict != .escalate(.anomaly)) || settling {
@@ -1692,8 +1731,11 @@ public actor Orchestrator {
     if case .met = verified {
       return PostObservation(result: DecisionResult(answers: [:], answeredBy: "verifier", usage: nil, latency: .zero), view: view, changing: changing, verified: verified)
     }
-    let request = StateComposer.postCheck(step: step, observation: observation, outline: outline,
+    var request = StateComposer.postCheck(step: step, observation: observation, outline: outline,
       changing: changing, resolved: target, strictAnomaly: strictAnomaly)
+    if step.expectsResults {
+      request.state += "\nSearch success requires matching results in the main view. Typed text and autocomplete suggestions alone never satisfy the intent or postcondition."
+    }
     let result = try await decide(request, step: step, phase: "post")
     return PostObservation(result: result, view: view, changing: changing, source: observation, verified: verified)
   }
@@ -1739,8 +1781,13 @@ public actor Orchestrator {
     }
     guard !text.isEmpty, !before.contains(text) else { return }
     try await tracedWait(.milliseconds(150), stepId: step.id, reason: "type-readback")
+    let first = try await observe(app, includeScreenshot: false)
+    guard !first.blocked, first.windowId == window,
+          SpeculativeFieldWrite.sameField(as: element, in: first.snapshot)?.value == before else { return }
+    // A delayed event can still arrive after the initial read. Never replace changed input.
+    try await tracedWait(.milliseconds(450), stepId: step.id, reason: "type-settling")
     let view = try await observe(app, includeScreenshot: false)
-    guard !view.blocked, let field = SpeculativeFieldWrite.sameField(as: element, in: view.snapshot),
+    guard !view.blocked, view.windowId == window, let field = SpeculativeFieldWrite.sameField(as: element, in: view.snapshot),
           field.value == before, let snapshotId = view.snapshot?.snapshotId else { return }
     await logEntry(.postCheck, stepId: step.id, reason: "type-fallback",
       detail: "field still shows \(StateComposer.quoted(before)); writing the text through AX")
@@ -2048,5 +2095,99 @@ public actor Orchestrator {
     stats: TaskStats? = nil
   ) async {
     await deps.log?.append(DecisionLogEntry(taskId: taskId, kind: kind, stepId: stepId, reason: reason, detail: detail, stats: stats))
+  }
+}
+
+extension Orchestrator {
+  /// Only the search field and a verified Search command may be used in this mode.
+  /// A cached plan, a repair or a completion vote cannot relax the playback constraint.
+  private func runQuietSearch(_ search: SearchPolicy) async throws -> TaskOutcome {
+    guard let query = search.query, !query.contains("⏎"), !query.contains(where: { $0.isNewline }) else {
+      return .needsInput("Wonach soll ich in Spotify suchen?")
+    }
+    guard canUseImages, deps.decision.capabilities.supports(.box(imageRef: "")) else {
+      return .failed("Zur Kontrolle von Suche und Wiedergabe benötigt Reflex Bildschirmbilder.")
+    }
+    let id = "spotify-search"
+    await deps.presenter.update(AgentStatus(phase: .acting, activity: "Spotify öffnen", mind: .system1))
+    let open = Action(kind: .openApp, bundleId: SearchPolicy.bundleId, appName: "Spotify")
+    let report = try await dispatch(ActionCommand(action: open, app: nil, windowId: nil, target: .none), stepId: id)
+    guard report.dispatched, let app = report.app, app.bundleId == SearchPolicy.bundleId else {
+      return .failed("Spotify nicht verfügbar.")
+    }
+    currentApp = app
+    stats.stepsDone += 1
+    let limit = settings.maxWaitSeconds.isFinite ? min(120, max(0, settings.maxWaitSeconds)) : 10
+    let deadline = ContinuousClock.now.advanced(by: .seconds(limit))
+    var baseline: SearchPolicy.Playback?
+    var window: Int?
+    var typed = false
+    var submitted = false
+    var refocused = false
+    var delay = Duration.milliseconds(250)
+    for attempt in 0..<12 {
+      try Task.checkCancellation()
+      await deps.presenter.update(AgentStatus(phase: .checking, activity: "Suche und Wiedergabe prüfen", mind: .system1))
+      let view = try await observe(app, includeScreenshot: canUseImages)
+      guard !view.blocked, window == nil || window == view.windowId else {
+        return .failed("Spotify-Fenster nicht mehr verfügbar.")
+      }
+      window = view.windowId
+      if let window, let shot = view.screenshot {
+        let request = search.check(shot: shot, query: query, locate: !submitted && !refocused && !typed)
+        let answer = try await decide(request, stepId: id, phase: "search-check")
+        let state = search.player(view, answer)
+        if state != .unknown, baseline == nil {
+          baseline = state
+          await logEntry(.postCheck, stepId: id, reason: "playback-baseline", detail: String(describing: state))
+        }
+        if state == .playing && baseline == .paused {
+          return .needsInput("Spotify hat die Wiedergabe gestartet. Soll ich pausieren?")
+        }
+        // Do not change tracks or pause existing playback. A playing baseline is ambiguous.
+        if baseline == .playing { return .needsInput("In Spotify läuft bereits Musik. Soll ich sie pausieren?") }
+        let exact = (answer["query_exact"]?.yesProbability ?? 0) >= 0.9
+        let results = (answer["results_page"]?.yesProbability ?? 0) >= 0.9
+        let empty = (answer["query_empty"]?.yesProbability ?? 0) >= 0.9
+        let safeReturn = (answer["search_return"]?.yesProbability ?? 0) >= 0.95
+        if state == .paused, exact, !empty, results, !safeReturn, submitted || search.committed(in: view) {
+          await logEntry(.postCheck, stepId: id, reason: "verified", detail: "Spotify results and paused player")
+          stats.verifiedChecks = (stats.verifiedChecks ?? 0) + 1
+          return .succeeded
+        }
+        if state == .paused, !submitted, ContinuousClock.now < deadline {
+          var command: ActionCommand?
+          if exact, !empty, safeReturn, !results {
+            // The input must still own focus. Never send Return to a selected track.
+            if let focus = view.focusedElement, !HandRouting.textInputRoles.contains(focus.role) {
+              return .failed("Spotify-Suchfeld hat den Fokus verloren.")
+            }
+            command = ActionCommand(action: Action(kind: .key, keys: "return"), app: app,
+              windowId: window, target: .none)
+            submitted = true
+          } else if !typed, !refocused, empty != exact,
+                    let box = policy.acceptBox(answer["box"], minimum: 0.8),
+                    box.bottom < 0.17, box.right - box.left > 0.12 {
+            // Existing correct text without a committed page only needs focus.
+            command = ActionCommand(action: empty ? .type(query) : .press, app: app, windowId: window,
+              target: .box(shot.bounds(for: box)))
+            typed = empty
+            refocused = exact
+          }
+          if let command {
+            guard await deps.perceiver.frontmostApp()?.pid == app.pid else { return .failed("Spotify ist nicht mehr aktiv.") }
+            let receipt = try await dispatch(command, stepId: id, phase: submitted ? "submit-search" : (typed ? "type-search" : "focus-search"))
+            guard receipt.dispatched else { return .failed("Spotify-Eingabe nicht bestätigt.") }
+            stats.stepsDone += 1
+            delay = .milliseconds(200)
+          }
+        }
+      }
+      let remaining = deadline - ContinuousClock.now
+      guard remaining > .zero, attempt < 11 else { break }
+      try await tracedWait(min(delay, remaining), stepId: id, reason: "search-settling")
+      delay = min(delay * 2, .seconds(1))
+    }
+    return .failed("Suche oder Wiedergabestatus nicht eindeutig bestätigt. Keine weitere Eingabe.")
   }
 }

@@ -50,6 +50,9 @@ Every change is marked in code with `// REFLEX PATCH: <reason>`.
    the public post alone is assumed to reach WhatsApp's composer; if it does not, text is
    dropped silently and the readback reports it, nothing is resent.
 
+5. Optional `skipWebTreeWait` on prepare re-enables accessibility without polling for
+   three seconds. The host ignores the immediate outcome and checks the next snapshot.
+
 Known upstream strings left as they are (no functional effect for Reflex):
 - `DriverLog.computer` logs under subsystem `com.junerdd.ai`, stderr lines are prefixed
   `[atd-computer-driver]`.

@@ -149,10 +149,13 @@ enum ClaudePlanSchema {
     "Obsidian Tab öffnen" means open a new tab in Obsidian, not only bring Obsidian forward. \
     Read past typos in app names.
     - press, type and set_value always need a target. type inserts into the focused or targeted \
-    field; do not click a field just to focus it when type can target it. To submit a search \
+    field; do not click a field just to focus it when type can target it. To submit a non-live search \
     or address field, end the type text with \\n (one step) instead of a separate key step. \
     To go to a known address, prefer open_url over typing into the address bar.
-    - Spotify search: cmd+l focuses the search field, then type the query. Do not use \
+    - For live search, type without Return and verify actual results. Suggestions and the field \
+    value alone are not results. If confirmation is needed, use a separate Return only when it \
+    visibly means Search and no item is selected. Respect prohibitions throughout the plan.
+    - Spotify search: target the top search input directly. Avoid cmd+l and do not use \
     spotify:search: URIs: Spotify shows their spaces as "+" in the field ("Bob+Marley").
     - Preview, go to a page: cmd+alt+g focuses the page number field in the toolbar (no dialog \
     opens); then type the page number ending in \\n. Postcondition of the key step: "Das \

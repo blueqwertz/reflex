@@ -28,8 +28,10 @@ public struct DriverPrepareRequest: Codable, Equatable, Sendable {
   public var target: DriverTarget
   public var enableWebAccessibility: Bool
   public var occlusionKeepAlive: Bool
+  public var skipWebTreeWait: Bool?
 
-  public init(target: DriverTarget, enableWebAccessibility: Bool, occlusionKeepAlive: Bool) {
+  public init(target: DriverTarget, enableWebAccessibility: Bool, occlusionKeepAlive: Bool, skipWebTreeWait: Bool? = nil) {
+    self.skipWebTreeWait = skipWebTreeWait
     self.target = target
     self.enableWebAccessibility = enableWebAccessibility
     self.occlusionKeepAlive = occlusionKeepAlive

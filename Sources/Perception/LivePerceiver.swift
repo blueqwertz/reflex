@@ -15,6 +15,7 @@ public actor LivePerceiver: Perceiver {
   private let maxElements: Int
   private let ownPid: Int
   private var prepared: Set<Int> = []
+  private var recovery = SparseRecoveryPolicy()
   private let log = ReflexLog.logger("perception")
 
   public init(
@@ -63,11 +64,7 @@ public actor LivePerceiver: Perceiver {
     let target = DriverTarget(pid: app.pid, windowId: window.windowId)
     if !prepared.contains(app.pid) {
       // Once per app: turns on Chromium/Electron accessibility trees where needed (§8.7).
-      do {
-        _ = try await driver.prepare(target, webAccessibility: true, keepAlive: false)
-      } catch {
-        log.notice("prepare \(app.displayName) failed: \(String(describing: error))")
-      }
+      await enableAccessibility(target, app: app)
       prepared.insert(app.pid)
     }
     let snapshot: DriverSnapshotResult
@@ -75,6 +72,14 @@ public actor LivePerceiver: Perceiver {
       snapshot = try await driver.snapshot(target, maxElements: maxElements)
     } catch {
       throw ActuationError.driverUnavailable("snapshot: \(error)")
+    }
+    let sparseness = SnapshotSparseness.assess(snapshot)
+    recovery.noteSnapshot(pid: app.pid, sparseness)
+    if recovery.takeRecoveryDue(pid: app.pid, now: Date()) {
+      // Re-arm in parallel with vision. No polling and no new snapshot generation.
+      Task { [driver] in
+        _ = try? await driver.prepare(target, webAccessibility: true, keepAlive: false, skipWebTreeWait: true)
+      }
     }
     var screenshot: Screenshot?
     if includeScreenshot {
@@ -87,6 +92,15 @@ public actor LivePerceiver: Perceiver {
     return AppObservation(
       app: app, windowId: window.windowId, windowTitle: snapshot.windowTitle ?? window.title, snapshot: snapshot,
       screenshot: screenshot)
+  }
+
+  private func enableAccessibility(_ target: DriverTarget, app: AppRef) async {
+    do {
+      let result = try await driver.prepare(target, webAccessibility: true, keepAlive: false)
+      log.debug("prepare \(app.displayName): web accessibility \(result.webAccessibility?.rawValue ?? "-")")
+    } catch {
+      log.notice("prepare \(app.displayName) failed: \(String(describing: error))")
+    }
   }
 }
 #endif

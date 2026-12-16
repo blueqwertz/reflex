@@ -17,6 +17,9 @@ struct HandRouting {
   static let narrowMargin = 0.2
   /// Options kept for the narrowed question.
   static let narrowOptions = 4
+  /// Explicit first app launch: the chosen option at least this likely and this far ahead of the next.
+  static let directAppMinimum = 0.5
+  static let directAppMargin = 0.2
 
   let actions: [Step]
   let request: DecisionRequest
@@ -25,6 +28,8 @@ struct HandRouting {
   let loop: Bool
   /// Options that press a listed element (not the planned target as a bare description).
   let elementIndices: Set<Int>
+  /// The installed app the first turn of a request opens by name ("öffne Rechner"), nil otherwise.
+  let directApp: String?
 
   /// `loop`: Jev works on the whole request step by step (System 1 first). Each option is one
   /// step toward it, checked on its own; whether the request is done is asked on the next turn.
@@ -50,7 +55,7 @@ struct HandRouting {
     var matchingApps = apps.filter { !$0.isEmpty && step.intent.localizedCaseInsensitiveContains($0) }
     // "öffne canvas wu": the words after the verb are an app only if such an app is installed
     // (`launchable`, checked by the caller); nil keeps the guess (no checker configured).
-    if matchingApps.isEmpty, let name = Self.explicitAppName(in: step.intent),
+    if matchingApps.isEmpty, let name = Self.firstAppName(in: step.intent),
        launchable.map({ $0.contains { $0.caseInsensitiveCompare(name) == .orderedSame } }) ?? true {
       matchingApps = [name]
     }
@@ -181,7 +186,7 @@ struct HandRouting {
     ]
     if loop, !progress.isEmpty, capabilities.supports(.yesNo()) {
       questions.append(Question(id: Self.reachedID,
-        instructions: "The whole objective is already reached on the screen now.", kind: .yesNo()))
+        instructions: "The whole objective is already reached on the screen now. A search requires actual matching results, never a typed query or autocomplete suggestions alone.", kind: .yesNo()))
     }
     if initial, capabilities.maxScoreLevels >= 3, capabilities.supports(.score([])) {
       questions.append(Question(id: Self.difficultyID, instructions: "Classify the full objective in the current UI.",
@@ -192,6 +197,13 @@ struct HandRouting {
           : ["One unambiguous low-risk action from the list suffices", "One action might suffice but the target or outcome is uncertain", "Several actions, a risky change, or reasoning are needed"])))
     }
     self.loop = loop
+    // First turn only: the request names an app to open by verb, and the installed check confirmed it.
+    if loop, initial, progress.isEmpty, let name = Self.firstAppName(in: step.intent),
+       launchable?.contains(where: { $0.caseInsensitiveCompare(name) == .orderedSame }) == true {
+      directApp = name
+    } else {
+      directApp = nil
+    }
     var lines = ["Objective: \(step.intent)", "Success: \(step.postcondition)"]
     if !progress.isEmpty {
       lines.append("Already done for this objective, in order:")
@@ -212,6 +224,7 @@ struct HandRouting {
     self.groups = groups
     self.loop = loop
     self.elementIndices = elementIndices
+    self.directApp = nil
   }
 
   /// A second, smaller question when the first had a plausible favorite but was not sure
@@ -324,7 +337,27 @@ struct HandRouting {
     return (parts + ["top: " + top.joined(separator: "; ")]).joined(separator: " | ")
   }
 
+  /// First turn of a request that names an installed app to open ("öffne Rechner"): when Jev clearly
+  /// picks opening that app, the option is taken even if the task is rated hard or the overall
+  /// confidence is low. Opening an app is reversible and needs no text from a model. Clear means
+  /// the option is at least `directAppMinimum` likely and `directAppMargin` ahead of the next one.
+  private func directAppOption(_ result: DecisionResult) -> Step? {
+    guard let directApp, loop,
+          case .choice(let choice, _, let probabilities)? = merged(result[Self.choiceID]) else { return nil }
+    let ranked = probabilities.sorted { $0.value != $1.value ? $0.value > $1.value : $0.key < $1.key }
+    guard let top = ranked.first, top.key == choice, top.key.first == "a",
+          top.value >= Self.directAppMinimum,
+          top.value - (ranked.dropFirst().first?.value ?? 0) >= Self.directAppMargin,
+          let index = Int(top.key.dropFirst()), actions.indices.contains(index) else { return nil }
+    let option = actions[index]
+    guard option.action.kind == .openApp, option.target == nil,
+          option.action.appName?.caseInsensitiveCompare(directApp) == .orderedSame,
+          Self.harmless(option) else { return nil }
+    return option
+  }
+
   func selected(_ result: DecisionResult, policy: EscalationPolicy) -> Step? {
+    if let direct = directAppOption(result) { return direct }
     if loop, request.questions.contains(where: { $0.id == Self.difficultyID }) {
       // Step by step: only a task Jev itself rates hard goes to a plan; otherwise the
       // confidence in the next action decides.
@@ -448,6 +481,12 @@ struct HandRouting {
 
   static func matches(_ name: String, hints: [String]) -> Bool {
     hints.contains { name.range(of: $0, options: [.caseInsensitive, .diacriticInsensitive]) != nil }
+  }
+
+  static func firstAppName(in request: String) -> String? {
+    let clause = request.range(of: #"(?i)[,;]|\s+(?:und|dann|and|then)\s+"#, options: .regularExpression)
+      .map { String(request[..<$0.lowerBound]) } ?? request
+    return explicitAppName(in: clause)
   }
 
   static func explicitAppName(in request: String) -> String? {
