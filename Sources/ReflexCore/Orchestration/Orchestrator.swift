@@ -110,6 +110,8 @@ public actor Orchestrator {
   private var stats = TaskStats()
   private var currentApp: AppRef?
   private var lastDecisionSummary: [String] = []
+  /// Failed tries in this task, shown to System 2 on every repair (see RepairGuard).
+  private var failedAttempts: [FailedAttempt] = []
   /// Facts the user asked to remember (saved unless the task was stopped) and lessons from
   /// repairs (saved only when the task succeeds).
   private var noteRequests: [String] = []
@@ -361,6 +363,7 @@ public actor Orchestrator {
     stats = TaskStats(request: request)
     currentApp = nil
     lastDecisionSummary = []
+    failedAttempts = []
     noteRequests = []
     lessons = []
     earlier = []
@@ -480,19 +483,42 @@ public actor Orchestrator {
           if pendingSearch != nil {
             lastDecisionSummary.append("Search results unconfirmed. Only a wait for the full search results can recheck this pending query. Otherwise ask the user. Suggestions, previous selections and persistent controls are not result evidence.")
           }
-          let repairRequest = RepairRequest(
-            userRequest: request, plan: plan, currentStepId: step.id, reason: reason,
-            completedStepIds: completed, context: try await reasoningContext(includeScreenshot: true),
-            decisionSummary: lastDecisionSummary, difficult: !free && repairs > 1)
-          var parameters = planParameters(request, context: repairRequest.context)
-          parameters["plan"] = TaskTraceDetails.formattedJSON(plan)
-          parameters["completed"] = completed.joined(separator: ", ")
-          parameters["reason"] = reason.rawValue
-          parameters["decisions"] = lastDecisionSummary.joined(separator: "\n")
-          let patch = try await timedReasoning(phase: "repair", model: reasoning, stepId: step.id, parameters: parameters) {
-            try await reasoning.repair(repairRequest)
+          let evidence = lastDecisionSummary.suffix(2).joined(separator: "; ")
+          failedAttempts.append(FailedAttempt(
+            stepId: step.id, action: step.action.kind, target: step.target?.description, reason: reason,
+            evidence: evidence.isEmpty ? nil : evidence))
+          let context = try await reasoningContext(includeScreenshot: true)
+          // System 2 may be asked again once when its proposal repeats or contradicts a failed try.
+          var feedback: [String] = []
+          var rejections = 0
+          var patch: PlanPatch
+          while true {
+            let repairRequest = RepairRequest(
+              userRequest: request, plan: plan, currentStepId: step.id, reason: reason,
+              completedStepIds: completed, context: context,
+              decisionSummary: lastDecisionSummary + feedback, difficult: !free && repairs > 1,
+              attempts: failedAttempts.filter { $0.stepId == step.id }.map(\.line))
+            var parameters = planParameters(request, context: repairRequest.context)
+            parameters["plan"] = TaskTraceDetails.formattedJSON(plan)
+            parameters["completed"] = completed.joined(separator: ", ")
+            parameters["reason"] = reason.rawValue
+            parameters["decisions"] = repairRequest.decisionSummary.joined(separator: "\n")
+            let proposal = try await timedReasoning(phase: "repair", model: reasoning, stepId: step.id, parameters: parameters) {
+              try await reasoning.repair(repairRequest)
+            }
+            try proposal.validate(against: plan)
+            let check = RepairGuard.judge(proposal, currentStepId: step.id, failures: failedAttempts)
+            guard case .reject(let why) = check else {
+              patch = proposal
+              break
+            }
+            rejections += 1
+            await logEntry(.reasoning, stepId: step.id, reason: "repair-rejected", detail: why)
+            guard rejections <= RepairGuard.maxRejections else {
+              return await finish(.failed("Keine andere Strategie für diesen Schritt: \(text.failure(reason))"), started: started, plan: plan)
+            }
+            feedback.append(why)
           }
-          try patch.validate(against: plan)
           switch patch.decision {
           case .patch:
             // A proposed repair is a hypothesis, not evidence that its explanation is true.
@@ -577,6 +603,8 @@ public actor Orchestrator {
     /// Probability that the whole objective is already reached (loop turns after the first).
     var reached: Double?
     var ratedHard = false
+    var loading = false
+    var elementCount: Int?
     /// What the window showed when Jev chose: the same view and choice again is a loop.
     var view = ""
   }
@@ -603,18 +631,20 @@ public actor Orchestrator {
     // Elements matching the request's words come first (the objective has no target of its own).
     let words = HandRouting.keywords(in: step.intent)
     let ranking = step.target ?? (loop && !words.isEmpty ? TargetSpec(description: words.joined(separator: " ")) : nil)
+    let spatialRequest = HandRouting.spatialOrdinal(in: step.intent + " " + (step.target?.description ?? ""))
     let candidates = observation?.snapshot.map {
-      deps.candidates.build(from: $0, target: ranking, excludingPid: deps.ownPid,
+      let built = deps.candidates.build(from: $0, target: ranking, excludingPid: deps.ownPid,
         limit: min(settings.maxCandidates, max(0, (capabilities.maxChoiceOptions - 10) / 2)))
+      return spatialRequest && MainContent.applies(to: step) ? MainContent.narrowed(built) : built
     }
     let relevant = candidates?.candidates.contains { $0.score > 0 } ?? false
     var launchable: [String]?
-    if let check = deps.appInstalled, let name = HandRouting.firstAppName(in: step.intent) {
+    if let check = deps.appInstalled, let name = HandRouting.firstAppName(in: loop ? stats.request : step.intent) {
       launchable = await check(name) ? [name] : []
     }
     var knownURLs: [String] = []
     if loop, let memory = deps.memory {
-      knownURLs = HandRouting.knownURLs(in: await memory.all().map(\.text), request: step.intent)
+      knownURLs = HandRouting.knownURLs(in: await memory.all().map(\.text), request: stats.request)
     }
     var files: [URL] = []
     if loop, let shell = deps.shell {
@@ -630,7 +660,8 @@ public actor Orchestrator {
     let routing = HandRouting(step: step, observation: observation, candidates: candidates,
       apps: await deps.perceiver.runningAppNames(), earlier: earlier, capabilities: capabilities, initial: initial,
       loop: loop, progress: progress, canGenerate: deps.reasoning != nil || deps.planner != nil,
-      launchable: launchable, knownURLs: knownURLs, files: files, relevantCandidates: relevant)
+      launchable: launchable, knownURLs: knownURLs, files: files, relevantCandidates: relevant,
+      userRequest: loop ? stats.request : nil)
     guard !routing.actions.isEmpty else { return HandPick() }
     let phase = loop ? (initial ? "route" : "hand") : "delegate"
     var decision = routing.request
@@ -644,7 +675,7 @@ public actor Orchestrator {
       !RiskyRequest.matches(step.intent) && capabilities.supports(.yesNo())
     var spans: [SemanticQuery.QuerySpan] = []
     if local, fields.count == 1, let label = fields.first?.label {
-      spans = SemanticQuery.spans(in: step.intent, maxSpans: min(40, capabilities.maxChoiceOptions - 1))
+      spans = SemanticQuery.spans(in: stats.request, maxSpans: min(40, capabilities.maxChoiceOptions - 1))
       if let question = SemanticQuery.question(for: spans) {
         decision.questions.append(question)
         decision.questions.append(Question(id: "search_next", instructions:
@@ -654,6 +685,15 @@ public actor Orchestrator {
     if local, !initial, observation?.screenshot != nil {
       decision.questions.append(Question(id: "single_control", instructions:
         "Is exactly one clearly visible, reversible, non-submitting control sufficient to complete the remaining objective with one click? Answer no for typing, navigation through multiple steps, ambiguity or an already satisfied goal.", kind: .yesNo()))
+    }
+    if local && !initial {
+      decision.questions.append(Question(id: "hand_loading", instructions:
+        "Is the current app still loading or transitioning, with the needed content not yet available?", kind: .yesNo()))
+    }
+    let address = routing.actions.first { $0.action.url == "{{\(HandRouting.generatedURL)}}" }
+    if local, initial, address != nil {
+      decision.questions.append(Question(id: "website_next", instructions:
+        "Does the user explicitly want to open a uniquely named public website first? No for apps, files, ambiguous names or other actions.", kind: .yesNo()))
     }
     let result = try await decide(decision, step: step, phase: phase)
     try Task.checkCancellation()
@@ -675,6 +715,9 @@ public actor Orchestrator {
             detail: "confirmed: " + HandRouting.describe(selected!))
         }
       }
+    }
+    if local, initial, selected == nil, (result["website_next"]?.yesProbability ?? 0) >= 0.97 {
+      selected = address
     }
     let needsText = selected?.action.text == "{{\(HandRouting.generatedName)}}"
     if local, selected == nil || needsText, fields.count == 1, let field = fields.first, let label = field.label,
@@ -698,6 +741,8 @@ public actor Orchestrator {
     let view = [observation?.app.bundleId ?? "", observation?.windowTitle ?? ""]
       + (candidates?.candidates.map(\.label) ?? [])
     return HandPick(step: selected, reached: routing.reached(result), ratedHard: routing.ratedHard(result),
+      loading: (result["hand_loading"]?.yesProbability ?? 0) >= 0.8,
+      elementCount: local ? observation?.snapshot?.elements.count : nil,
       view: view.joined(separator: "\u{1f}"))
   }
 
@@ -711,6 +756,7 @@ public actor Orchestrator {
       postcondition: "The requested result is visible: \(request)")
     var seen = Set<String>()
     var turn = 0
+    var afterNavigation = false
     isLastStep = true
     handObjective = request
     defer { handObjective = nil }
@@ -723,9 +769,27 @@ public actor Orchestrator {
         await logEntry(.escalation, stepId: objective.id, reason: "hand-step-limit")
         return nil
       }
-      let pick: HandPick
+      var pick: HandPick
       do {
         pick = try await pickHandAction(objective, initial: turn == 0, loop: true, progress: handProgress)
+        // Retry only the decision, never the action. Count inference time against MAX_WAIT.
+        let budget = Duration.seconds(settings.maxWaitSeconds.isFinite ? min(120, max(0, settings.maxWaitSeconds)) : 10)
+        let deadline = ContinuousClock.now.advanced(by: budget)
+        var delay = Duration.milliseconds(250)
+        var previous: Int?
+        var remaining = budget
+        while afterNavigation, pick.step == nil, (pick.reached ?? 0) < policy.thresholds.postcondition,
+              let count = pick.elementCount, pick.loading || (previous.map { count > $0 } ?? (count < 12)) {
+          let interval = min(delay, remaining, ContinuousClock.now.duration(to: deadline))
+          guard interval > .zero else { break }
+          previous = count
+          try await tracedWait(interval, stepId: objective.id, reason: "hand-loading")
+          try Task.checkCancellation()
+          remaining -= interval
+          guard ContinuousClock.now < deadline else { break }
+          pick = try await pickHandAction(objective, initial: false, loop: true, progress: handProgress)
+          delay = min(delay * 2, .seconds(2))
+        }
       } catch {
         try Task.checkCancellation()
         stats.escalations.append("hand-routing-error")
@@ -794,6 +858,7 @@ public actor Orchestrator {
       switch result {
       case .done, .doneWithSuccessor:
         stats.stepsDone += 1
+        afterNavigation = [.openApp, .openURL, .press].contains(action.action.kind)
         stats.handSteps = (stats.handSteps ?? 0) + 1
         handProgress.append("\(action.intent): done")
       case .declined:
@@ -1233,7 +1298,7 @@ public actor Orchestrator {
 
   /// open_app / open_url: no grounding; act, then verify.
   private func runSystemStep(_ step: Step) async throws -> StepResult {
-    if step.risk == .irreversible {
+    if NavigationRisk.confirmationRisk(of: step, request: stats.request, targetRole: nil, targetLabel: nil, jevRisk: nil) == .irreversible {
       await deps.presenter.update(AgentStatus(phase: .confirming, activity: text.confirm, target: step.intent))
       guard await askUser({ await deps.presenter.confirm(text.confirmPrompt(step)) }) else { return .declined }
     }
@@ -1319,10 +1384,13 @@ public actor Orchestrator {
 
       // Before the action: grounding, risk, precondition in one call.
       let wantsElement = step.action.kind.needsElement || (step.action.kind == .scroll && step.target != nil)
+      // "der erste Artikel": only article links of the main content are offered as targets.
+      let spatialStep = HandRouting.spatialOrdinal(in: step.intent + " " + (step.target?.description ?? ""))
       let candidates = (wantsElement ? observation.snapshot : nil).map {
-        deps.candidates.build(
+        let built = deps.candidates.build(
           from: $0, target: step.target, excludingPid: deps.ownPid,
           limit: min(settings.maxCandidates, deps.decision.capabilities.maxChoiceOptions - 1))
+        return spatialStep && MainContent.applies(to: step) ? MainContent.narrowed(built) : built
       }
       let outline = observation.snapshot.map { deps.candidates.outline(of: $0, excludingPid: deps.ownPid, limit: 40) } ?? []
       let axThin = wantsElement && (candidates?.candidates.isEmpty ?? true)
@@ -1479,7 +1547,18 @@ public actor Orchestrator {
         observation = checked.observation
         target = checked.target
       }
-      if policy.needsConfirmation(planRisk: step.risk, riskProbability: r1[StateComposer.QuestionID.risk]?.yesProbability) {
+      // A press on a link that System 1 rates harmless needs no confirmation although System 2
+      // marked it irreversible (see NavigationRisk); everything else keeps the plan's mark.
+      var linkRole: String?
+      var linkLabel: String?
+      if case .element(_, let element) = target {
+        linkRole = element.role
+        linkLabel = element.label
+      }
+      let riskNow = r1[StateComposer.QuestionID.risk]?.yesProbability
+      let confirmRisk = NavigationRisk.confirmationRisk(
+        of: step, request: stats.request, targetRole: linkRole, targetLabel: linkLabel, jevRisk: riskNow)
+      if policy.needsConfirmation(planRisk: confirmRisk, riskProbability: riskNow) {
         await deps.presenter.update(AgentStatus(phase: .confirming, activity: text.confirm, target: step.intent))
         guard await askUser({ await deps.presenter.confirm(text.confirmPrompt(step)) }) else { return .declined }
       }
@@ -2057,8 +2136,38 @@ public actor Orchestrator {
       return nil
     }
     let result = try await decide(request, step: step, phase: "box")
-    guard let box = policy.acceptBox(result[StateComposer.QuestionID.box], minimum: minimum) else { return nil }
-    return shot.bounds(for: box)
+    if let box = policy.acceptBox(result[StateComposer.QuestionID.box], minimum: minimum) {
+      return shot.bounds(for: box)
+    }
+    // A fresh localization plus an independent semantic check before a repair.
+    guard step.action.kind == .press, !RiskyRequest.matches(stats.request),
+      deps.decision.capabilities.supports(.yesNo()),
+      case .box(let first, let confidence)? = result[StateComposer.QuestionID.box], first.isValid,
+      BoxRecheck.shouldRecheck(risk: step.risk, confidence: confidence,
+        threshold: max(minimum, policy.thresholds.boxConfidence)) else { return nil }
+    let fresh = try await observe(app, includeScreenshot: true)
+    guard !fresh.blocked, fresh.windowId == observation.windowId,
+      var freshRequest = StateComposer.boxCheck(step: step, observation: fresh), let freshShot = fresh.screenshot
+    else { return nil }
+    guard freshShot.frame == shot.frame else { return nil }
+    freshRequest.questions.append(Question(id: "box_identity", instructions:
+      "At normalized x=\((first.left + first.right)/2), y=\((first.top + first.bottom)/2) from the top left, is the exact requested control clearly visible, enabled, and safe to click? Reject ambiguous, submitting or unrelated controls.", kind: .yesNo()))
+    let second = try await decide(freshRequest, step: step, phase: "box-recheck")
+    guard (second["box_identity"]?.yesProbability ?? 0) >= 0.97 else { return nil }
+    var secondBox: NormalizedBox?
+    var secondConfidence: Double?
+    if case .box(let box, let value)? = second[StateComposer.QuestionID.box] {
+      secondBox = box
+      secondConfidence = value
+    }
+    guard (secondConfidence ?? 0) >= policy.thresholds.boxConfidence,
+          let accepted = BoxRecheck.accept(first: first, second: secondBox, confidence: secondConfidence) else {
+      await logEntry(.postCheck, stepId: step.id, reason: "box-recheck-disagrees",
+        detail: "first \(confidence.map { String(format: "%.2f", $0) } ?? "none"), second \(secondConfidence.map { String(format: "%.2f", $0) } ?? "none")")
+      return nil
+    }
+    await logEntry(.postCheck, stepId: step.id, reason: "box-recheck", detail: "second look agrees")
+    return freshShot.bounds(for: accepted)
   }
 
   /// One targeted second look before a plan or a stop: for a harmless press on the element the

@@ -125,6 +125,18 @@ struct LoadingAndRoutingTests {
     #expect(await h.actuator.commands.isEmpty)
   }
 
+  @Test func confirmedUnlistedControlCanBeClickedOnce() async {
+    let decision = ScriptedDecision(supportsImages: true)
+    await decision.set(grounding: .choice(choice: "none", confidence: 0.96, probabilities: ["none": 0.96]))
+    await decision.set(box: .box(NormalizedBox(top: 0.33, bottom: 0.38, left: 0.15, right: 0.18), confidence: 0.65))
+    await decision.set(frames: [["box_identity": .yesNo(probability: 0.99)]])
+    let h = Harness(perceiver: FakePerceiver(screenshot: shot), decision: decision,
+      settings: ReflexSettings(maxWaitSeconds: 0.5))
+    let result = await h.orchestrator.run(plan: Plan(goal: "g", steps: [pressNewNote()]), request: "r")
+    #expect(result.stats.succeeded)
+    #expect(await h.actuator.commands.count == 1)
+  }
+
   @Test func optionsPressingTheSameElementAreMerged() async throws {
     let h = Harness()
     await h.decision.set(hand: [

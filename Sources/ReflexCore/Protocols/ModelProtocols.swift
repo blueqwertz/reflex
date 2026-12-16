@@ -135,11 +135,13 @@ public struct RepairRequest: Sendable, Equatable {
   public var decisionSummary: [String]
   /// The more capable model may be used for hard repairs (HANDOFF §11).
   public var difficult: Bool
+  /// Earlier failed tries on the current step, one line each, with their System 1 numbers.
+  public var attempts: [String]
 
   public init(
     userRequest: String, plan: Plan, currentStepId: String, reason: EscalationReason,
     completedStepIds: [String], context: ReasoningContext, decisionSummary: [String],
-    difficult: Bool = false
+    difficult: Bool = false, attempts: [String] = []
   ) {
     self.userRequest = userRequest
     self.plan = plan
@@ -149,6 +151,7 @@ public struct RepairRequest: Sendable, Equatable {
     self.context = context
     self.decisionSummary = decisionSummary
     self.difficult = difficult
+    self.attempts = attempts
   }
 }
 

@@ -60,7 +60,7 @@ enum ClaudePlanSchema {
     "target": nullable(target),
     "precondition": nullable(string("What must be visible before acting, as a yes/no statement about the screen; null if nothing to check.")),
     "postcondition": string("How to tell from the screen that the step worked, as a yes/no statement."),
-    "risk": enumeration(Risk.allCases.map(\.rawValue), "irreversible for send, delete, pay, publish, submit; reversible for changes that can be undone; none otherwise."),
+    "risk": enumeration(Risk.allCases.map(\.rawValue), "irreversible only for a step that sends, deletes, pays, publishes, submits, or leaves the Mac with data (a download, an external app or protocol link); reversible for changes that can be undone; none for opening a page or app, following a link only to read it, scrolling, typing into an unsent field, and waiting."),
   ])
 
   static let plan: JSONValue = object([
@@ -199,7 +199,17 @@ enum ClaudePlanSchema {
     user did not ask for (no deleting duplicates when asked to tidy up). It runs shell \
     commands in the folder open in Finder ("dieser Ordner") or the home folder, asks the user \
     before anything changes, and shows a summary. Do not click through Finder for such work.
-    - Mark every step that sends, deletes, pays, publishes or submits as irreversible.
+    - A place named by order ("der erste Artikel", "the first result") is a target described as a \
+    link in the main content, in reading order, with its visible headline or title, e.g. "erster \
+    Artikel in der Nachrichtenliste: Link mit Schlagzeile im Hauptinhalt". Exclude navigation, the \
+    toolbar, menus, sidebars and advertising, and never describe the position alone.
+    - Mark a step irreversible only when it sends, deletes, pays, publishes or submits, or when it \
+    leaves the Mac with data (a download, mailto:, another app's protocol link). Opening a web address \
+    or an app, and following a link only to read its page, is risk none even when the user names a \
+    site: "öffne orf.at" → open_url, none; "den ersten Artikel öffnen" → press the article link, none. \
+    Mark irreversible when the link or page leads to a login, checkout, form submission, download or \
+    account change ("Jetzt bestellen", "Abmelden", "Herunterladen"). When unsure, mark irreversible.
+    - Reversible: changes the user can undo, such as typing into an unsent field or toggling a setting.
     - Keep plans short. Do not invent facts the user did not give; leave a step out rather than \
     guess its content.
     - Write intent, goal, question and reason in the user's language. Keep intents and \
@@ -256,12 +266,16 @@ enum ClaudePlanSchema {
       lines.append("What the fast model saw:")
       lines += r.decisionSummary.map { "- \($0)" }
     }
+    if !r.attempts.isEmpty {
+      lines.append("Failed tries on this step (do not repeat them unchanged; a different strategy is required):")
+      lines += r.attempts.map { "- \($0)" }
+    }
     lines.append("")
     lines += contextLines(r.context)
     lines += [
       "",
       closing
-        ?? "Call \(repairTool). Patch from the current step unless an earlier step must be redone. Every new step must do something: never add a placeholder or empty step; to skip a step, patch from it without it.",
+        ?? "Call \(repairTool). Patch from the current step unless an earlier step must be redone. Every new step must do something: never add a placeholder or empty step; to skip a step, patch from it without it. Never replace a press or typing with scrolling on the same target; a repeated try must change the element, the action or the route (shortcut, menu, open_url, ask).",
     ]
     return lines.joined(separator: "\n")
   }

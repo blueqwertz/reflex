@@ -107,7 +107,7 @@ public enum StateComposer {
       Question(
         id: QuestionID.risk,
         instructions:
-          "Doing the planned action now sends a message, deletes data, pays, publishes, submits a form, or otherwise cannot be undone.",
+          "Doing the planned action now sends a message, deletes data, pays, publishes, submits a form, downloads or leaves the Mac, or otherwise cannot be undone. Opening a page or following a link only to read it is not risky.",
         kind: .yesNo(whenTrue: "irreversible or externally visible", whenFalse: "harmless or easy to undo")))
     // Scrolling is harmless and repeatable: a precondition judged from an outline that misses the
     // drawn content ("the module list is visible": 0.21 on the open module page) only cost repairs.

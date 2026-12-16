@@ -42,7 +42,10 @@ struct HandRouting {
        earlier: [String], capabilities: DecisionCapabilities, initial: Bool,
        loop: Bool = false, progress: [String] = [], canGenerate: Bool = false,
        launchable: [String]? = nil, knownURLs: [String] = [], files: [URL] = [],
-       relevantCandidates: Bool = true) {
+       relevantCandidates: Bool = true, userRequest: String? = nil) {
+    // Names (apps, sites, shortcut words) come from the user's request when it is given, never
+    // from the current step's wording or a field's content, which may already hold older text.
+    let source = userRequest.flatMap { $0.isEmpty ? nil : $0 } ?? step.intent
     var options: [Step] = []
     func add(_ action: Action, target: TargetSpec? = nil, postcondition: String? = nil) {
       if loop {
@@ -56,13 +59,13 @@ struct HandRouting {
           postcondition: postcondition ?? step.postcondition, risk: step.risk))
       }
     }
-    var matchingApps = apps.filter { !$0.isEmpty && step.intent.localizedCaseInsensitiveContains($0) }
+    var matchingApps = apps.filter { !$0.isEmpty && source.localizedCaseInsensitiveContains($0) }
     // "öffne canvas wu": the words after the verb are an app only if such an app is installed
     // (`launchable`, checked by the caller); nil keeps the guess (no checker configured).
     // Without a checker the verb-first name is kept as a guess; the suffix form ("Spotify öffnen")
     // is offered only when the checker confirmed it.
-    let verbFirst = Self.explicitAppName(in: Self.firstClause(step.intent)) != nil
-    if matchingApps.isEmpty, let name = Self.firstAppName(in: step.intent),
+    let verbFirst = Self.explicitAppName(in: Self.firstClause(source)) != nil
+    if matchingApps.isEmpty, let name = Self.firstAppName(in: source),
        launchable.map({ $0.contains { $0.caseInsensitiveCompare(name) == .orderedSame } }) ?? verbFirst {
       matchingApps = [name]
     }
@@ -70,7 +73,7 @@ struct HandRouting {
       add(Action(kind: .openApp, appName: app), postcondition: "\(app) has an open window.")
     }
     var urls: [String] = []
-    if let url = Self.webURL(in: step.intent) ?? Self.spokenDomain(in: step.intent) { urls.append(url) }
+    if let url = Self.webURL(in: source) ?? Self.spokenDomain(in: source) { urls.append(url) }
     // Sites the memory knows for words of the request ("Canvas WU ist die Website canvas.wu.ac.at").
     for url in knownURLs where !urls.contains(url) { urls.append(url) }
     for url in urls {
@@ -87,7 +90,7 @@ struct HandRouting {
     }
     // The request names a site but neither the request nor the memory has its address: the AI
     // model names it, Jev opens it (instead of a whole plan).
-    if loop, canGenerate, urls.isEmpty, matchingApps.isEmpty, files.isEmpty, Self.asksToOpen(step.intent) {
+    if loop, canGenerate, urls.isEmpty, matchingApps.isEmpty, files.isEmpty, Self.asksToOpen(source) {
       add(Action(kind: .openURL, url: "{{\(Self.generatedURL)}}"),
         postcondition: "The browser shows the website the request names.")
     }

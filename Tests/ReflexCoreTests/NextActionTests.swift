@@ -17,6 +17,20 @@ struct NextActionTests {
     #expect(await brain.planContexts.isEmpty)
   }
 
+  @Test func uncertainAfterLaunchLooksAgainWithoutRepeatingLaunch() async {
+    let brain = FakeReasoning()
+    let h = Harness(reasoning: brain)
+    await h.decision.set(hand: ["a0", "needs_plan", "a5"].map {
+      .choice(choice: $0, confidence: 1, probabilities: [$0: 1])
+    })
+    await h.decision.set(reached: [0.01, 0.01, 0.99])
+    await h.decision.set(frames: [["hand_loading": .yesNo(probability: 0.98)]])
+    let result = await h.orchestrator.run(request: "Öffne Notizen und erstelle eine Notiz")
+    #expect(result.stats.succeeded)
+    #expect(await h.actuator.commands.map(\.action.kind) == [.openApp, .press])
+    #expect(await brain.planContexts.isEmpty)
+  }
+
   @Test func explicitFirstClauseOverlapsPlanningWithoutDoubleOpen() async {
     let actuator = FakeActuator()
     let decision = ScriptedDecision()
