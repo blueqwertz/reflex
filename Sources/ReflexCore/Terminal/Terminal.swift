@@ -1,7 +1,7 @@
 import Foundation
 
 /// What one shell command printed and how it ended.
-public struct ShellResult: Sendable, Equatable {
+public struct ShellResult: Codable, Sendable, Equatable {
   public var exitCode: Int32
   /// Standard output and error, interleaved, shortened in the middle when long.
   public var output: String
@@ -21,8 +21,8 @@ public protocol ShellRunning: Sendable {
 }
 
 /// One command of a terminal step and what came of it.
-public struct TerminalTurn: Sendable, Equatable {
-  public enum Outcome: Sendable, Equatable {
+public struct TerminalTurn: Codable, Sendable, Equatable {
+  public enum Outcome: Codable, Sendable, Equatable {
     case ran(ShellResult)
     /// Not run: the user declined or the safety rules refused it (the reason goes back to the
     /// model so it can take another way).
@@ -71,7 +71,7 @@ public struct TerminalRequest: Sendable, Equatable {
 }
 
 /// The model's next move: one command, or done with a summary for the user.
-public struct TerminalMove: Sendable, Equatable {
+public struct TerminalMove: Codable, Sendable, Equatable {
   public var purpose: String
   public var command: String?
   /// Set when the goal is reached (or cannot be reached): what was done, for the user.
@@ -234,10 +234,13 @@ public enum CommandClassifier {
     _ command: String, purpose: String, directory: String, decision: (any DecisionModel)?
   ) async -> CommandSafety {
     if let verdict = classify(command) { return verdict }
-    guard let decision,
-      let result = try? await decision.decide(riskRequest(command: command, purpose: purpose, directory: directory)),
-      let p = result.answers[riskID]?.yesProbability
-    else { return .confirm("ändert möglicherweise etwas") }
+    let request = riskRequest(command: command, purpose: purpose, directory: directory)
+    let result = try? await decision?.decide(request)
+    return verdict(from: result)
+  }
+
+  static func verdict(from result: DecisionResult?) -> CommandSafety {
+    guard let p = result?[riskID]?.yesProbability else { return .confirm("ändert möglicherweise etwas") }
     return p < 0.25 ? .auto : .confirm("ändert etwas")
   }
 }

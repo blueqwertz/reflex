@@ -69,7 +69,14 @@ import Testing
     let result = await h.orchestrator.run(plan: Plan(goal: "g", steps: [pressNewNote()]), request: "r")
     #expect(result.outcome == .succeeded)
     let command = try #require(await h.actuator.commands.first)
-    #expect(command.target == .point(DriverPoint(x: 100 + 0.55 * 1000, y: 100 + 0.15 * 800)))
+    guard case .box(let bounds) = command.target else {
+      Issue.record("Expected the box to survive grounding")
+      return
+    }
+    #expect(abs(bounds.x - 600) < 0.001)
+    #expect(abs(bounds.y - 180) < 0.001)
+    #expect(abs(bounds.width - 100) < 0.001)
+    #expect(abs(bounds.height - 80) < 0.001)
     let boxRequest = try #require(await h.decision.requests.first { $0.questions.contains { $0.id == "box" } })
     #expect(boxRequest.images.map(\.ref) == ["screenshot-1"])
   }
@@ -328,8 +335,8 @@ import Testing
     #expect(context.visibleElements.contains("AXButton Neue Notiz"))
     #expect(context.locale == "de")
     let statuses = await h.presenter.statuses
-    #expect(statuses.first?.phase == .planning)
-    #expect(statuses.first?.mind == .system2)
+    #expect(statuses.first?.mind == .system1)
+    #expect(statuses.contains { $0.phase == .planning && $0.mind == .system2 })
   }
 
   @Test func withoutSystem2PlanningFails() async {
@@ -342,7 +349,7 @@ import Testing
     let decision = ScriptedDecision()
     // Keep reporting that the UI is loading until the run is cancelled.
     await decision.set(post: [(0.1, 0.0, "wait")])
-    let h = Harness(decision: decision)
+    let h = Harness(decision: decision, sleep: { try await Task.sleep(for: $0) })
     let task = Task { await h.orchestrator.run(plan: Plan(goal: "g", steps: [pressNewNote()]), request: "r") }
     try await Task.sleep(for: .milliseconds(50))
     task.cancel()

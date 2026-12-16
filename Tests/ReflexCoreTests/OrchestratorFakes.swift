@@ -87,6 +87,8 @@ actor ScriptedDecision: DecisionModel {
   var precondition = 0.95
   var box: Answer?
   var readCalendar = 0.0
+  var handAnswers: [Answer] = []
+  var difficulty: Answer = .score(score: 0.06, confidence: 0.95, probabilities: [0: 0.94, 1: 0.06])
   var post: [(postcondition: Double, anomaly: Double, next: String)] = [(0.95, 0.02, "done")]
   private(set) var requests: [DecisionRequest] = []
   private var postIndex = 0
@@ -101,6 +103,10 @@ actor ScriptedDecision: DecisionModel {
   func set(risk: Double) { self.risk = risk }
   func set(precondition: Double) { self.precondition = precondition }
   func set(box: Answer?) { self.box = box }
+  func set(hand: [Answer], difficulty: Answer? = nil) {
+    handAnswers = hand
+    if let difficulty { self.difficulty = difficulty }
+  }
   func set(readCalendar: Double) { self.readCalendar = readCalendar }
   func set(post: [(Double, Double, String)]) { self.post = post.map { ($0.0, $0.1, $0.2) } }
 
@@ -108,6 +114,8 @@ actor ScriptedDecision: DecisionModel {
     requests.append(request)
     var answers: [String: Answer] = [:]
     let ids = Set(request.questions.map(\.id))
+    if ids.contains(HandRouting.choiceID), !handAnswers.isEmpty { answers[HandRouting.choiceID] = handAnswers.removeFirst() }
+    if ids.contains(HandRouting.difficultyID) { answers[HandRouting.difficultyID] = difficulty }
     if ids.contains(CalendarRead.questionID) { answers[CalendarRead.questionID] = .yesNo(probability: readCalendar) }
     if ids.contains(StateComposer.QuestionID.grounding) { answers[StateComposer.QuestionID.grounding] = grounding }
     if ids.contains(StateComposer.QuestionID.risk) { answers[StateComposer.QuestionID.risk] = .yesNo(probability: risk) }
@@ -228,7 +236,8 @@ struct Harness {
     difficultReasoning: FakeReasoning? = nil,
     presenter: RecordingPresenter = RecordingPresenter(), settings: ReflexSettings = ReflexSettings(),
     log: DecisionLog? = nil, planner: (any ReasoningModel)? = nil, planCache: PlanCache? = nil,
-    memory: AgentMemory? = nil, shell: (any ShellRunning)? = nil
+    memory: AgentMemory? = nil, shell: (any ShellRunning)? = nil,
+    sleep: @escaping @Sendable (Duration) async throws -> Void = { _ in }
   ) {
     self.perceiver = perceiver
     self.actuator = actuator
@@ -241,6 +250,6 @@ struct Harness {
         reasoning: reasoning, difficultReasoning: difficultReasoning, presenter: presenter, log: log,
         ownPid: 1, planner: planner, planCache: planCache, memory: memory, shell: shell,
         terminalDirectory: { "/Users/test/Downloads" }),
-      settings: settings, sleep: { _ in })
+      settings: settings, sleep: sleep)
   }
 }

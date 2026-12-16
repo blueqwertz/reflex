@@ -33,7 +33,7 @@ enum ClaudePlanSchema {
   static let action: JSONValue = object([
     "kind": enumeration(
       ActionKind.allCases.map(\.rawValue),
-      "open_app: launch/activate an app. press: click the target element. type: insert text into the target. set_value: replace the target's value. key: a keyboard chord. scroll: scroll the window. menu: choose a menu bar item. open_url: open a URL. wait: wait for the UI. generate: let an AI model write text from what is on screen now (summarize, translate, draft a reply, extract); the result is used by later steps as {{value}}. show: show text to the user in Reflex's status pill, for answers they want to read. terminal: reach a goal with shell commands (files and folders)."
+      "open_app: launch/activate an app. press: click the target element. type: insert text into the target. set_value: replace the target's value. key: a keyboard chord. scroll: scroll the window. menu: choose a menu bar item. open_url: open a URL. wait: wait for the UI. generate: let an AI model write text from what is on screen now (summarize, translate, draft a reply, extract); the result is used by later steps as {{value}}. show: show text to the user in Reflex's status pill, for answers they want to read. terminal: reach a goal with shell commands (files and folders). delegate: let System 1 choose a local click, scroll, or literal insertion."
     ),
     "bundleId": nullable(string("open_app: bundle identifier, e.g. com.apple.Notes.")),
     "appName": nullable(string("open_app: display name when the bundle id is unknown.")),
@@ -158,6 +158,10 @@ enum ClaudePlanSchema {
     literally shown: the URL in the address bar, the window title, a field's text. One fact, no \
     "and"; no judgments such as "the start page" or "correctly". "Die Adressleiste zeigt orf.at", \
     not "Ein Tab mit orf.at ist offen und die ORF-Startseite ist sichtbar".
+    - Split multi-part requests into ordered, independently verifiable objectives. Use delegate for a single low-risk local UI objective when the executor can choose a visible click, scroll, or literal text insertion. Specify intent, visible postcondition, and target hints when useful. Delegate text is an exact literal to insert without submission. Use explicit actions for navigation, shortcuts, submission, confirmations and specialized tools. Use concrete alternatives when repairing a delegation that could not find a suitable action.
+    - For a focus click followed by a plain insertion into an already visible empty field, the
+      steps may use the same target spec and omit the insertion precondition if the focus check
+      is only advisory. Use a precondition when the following step depends on the checked result.
     - Each step does one action, and its intent and postcondition describe only what that \
     action itself produces: a press on a search field focuses it, so "Suchfeld anklicken", not \
     "Suchfeld anklicken und chill mix eingeben" with a postcondition about the typed text.

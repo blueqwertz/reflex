@@ -4,7 +4,7 @@ import Foundation
 /// replay a decision against another model (HANDOFF §9 M3, §11 rule 6).
 public struct DecisionLogEntry: Codable, Sendable, Equatable {
   public enum Kind: String, Codable, Sendable {
-    case decision, reasoning, escalation, action, task
+    case decision, reasoning, escalation, action, task, taskStart, wait, postCheck
   }
 
   public var time: Date
@@ -27,6 +27,7 @@ public struct DecisionLogEntry: Codable, Sendable, Equatable {
   public var reason: String?
   public var detail: String?
   public var stats: TaskStats?
+  public var trace: TaskTraceDetails?
 
   public init(
     time: Date = Date(), taskId: String, kind: Kind, stepId: String? = nil, phase: String? = nil,
@@ -34,7 +35,7 @@ public struct DecisionLogEntry: Codable, Sendable, Equatable {
     answeredBy: String? = nil, latencyMs: Double? = nil, stateHash: String? = nil,
     state: String? = nil, imageRefs: [String]? = nil, questions: [Question]? = nil,
     answers: [String: Answer]? = nil, inputTokens: Int? = nil, reason: String? = nil,
-    detail: String? = nil, stats: TaskStats? = nil
+    detail: String? = nil, stats: TaskStats? = nil, trace: TaskTraceDetails? = nil
   ) {
     self.time = time
     self.taskId = taskId
@@ -55,6 +56,29 @@ public struct DecisionLogEntry: Codable, Sendable, Equatable {
     self.reason = reason
     self.detail = detail
     self.stats = stats
+    self.trace = trace
+  }
+}
+
+/// Additional call details kept alongside the replayable Jev request and response.
+public struct TaskTraceDetails: Codable, Sendable, Equatable {
+  public var parameters: [String: String]?
+  public var response: String?
+  public var error: String?
+  public var waitSeconds: Double?
+
+  public init(parameters: [String: String]? = nil, response: String? = nil,
+              error: String? = nil, waitSeconds: Double? = nil) {
+    self.parameters = parameters
+    self.response = response
+    self.error = error
+    self.waitSeconds = waitSeconds
+  }
+
+  public static func formattedJSON<T: Encodable>(_ value: T) -> String? {
+    let encoder = JSONEncoder()
+    encoder.outputFormatting = [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]
+    return (try? encoder.encode(value)).map { String(decoding: $0, as: UTF8.self) }
   }
 }
 
@@ -98,7 +122,10 @@ public actor DecisionLog {
     self.directory = directory
     self.saveImages = saveImages
     let encoder = JSONEncoder()
-    encoder.dateEncodingStrategy = .iso8601
+    encoder.dateEncodingStrategy = .custom { date, encoder in
+      var value = encoder.singleValueContainer()
+      try value.encode(date.ISO8601Format(.iso8601.year().month().day().time(includingFractionalSeconds: true)))
+    }
     encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
     self.encoder = encoder
   }
@@ -151,10 +178,23 @@ public actor DecisionLog {
     currentFile = nil
   }
 
+  static func decoder() -> JSONDecoder {
+    let decoder = JSONDecoder()
+    decoder.dateDecodingStrategy = .custom { decoder in
+      let value = try decoder.singleValueContainer()
+      let text = try value.decode(String.self)
+      if let date = try? Date.ISO8601FormatStyle(includingFractionalSeconds: true).parse(text) {
+        return date
+      }
+      if let date = try? Date.ISO8601FormatStyle().parse(text) { return date }
+      throw DecodingError.dataCorruptedError(in: value, debugDescription: "Invalid log timestamp")
+    }
+    return decoder
+  }
+
   /// Reads every entry of a JSONL file (for the replay tool).
   public static func read(_ url: URL) throws -> [DecisionLogEntry] {
-    let decoder = JSONDecoder()
-    decoder.dateDecodingStrategy = .iso8601
+    let decoder = Self.decoder()
     let text = try String(contentsOf: url, encoding: .utf8)
     return try text.split(separator: "\n").map { try decoder.decode(DecisionLogEntry.self, from: Data($0.utf8)) }
   }

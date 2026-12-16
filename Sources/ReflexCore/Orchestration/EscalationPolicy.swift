@@ -9,6 +9,7 @@ public enum EscalationReason: String, Codable, Sendable, Equatable {
   case noMatchingElement
   case preconditionFailed
   case postconditionFailed
+  case loadingTimedOut
   case anomaly
   /// System 1 chose `escalate` itself.
   case decisionRequested
@@ -46,7 +47,7 @@ public struct EscalationPolicy: Sendable, Equatable {
 
   /// A located box is usable when it is valid and confident enough (a missing confidence is not).
   public func acceptBox(_ answer: Answer?) -> NormalizedBox? {
-    guard case .box(let box, let confidence)? = answer, box.isValid,
+    guard case .box(let box, let confidence)? = answer, box.isValid, box.left < box.right, box.top < box.bottom,
       let confidence, confidence >= thresholds.boxConfidence
     else { return nil }
     return box

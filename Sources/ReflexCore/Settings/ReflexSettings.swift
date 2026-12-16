@@ -67,8 +67,10 @@ public struct ReflexSettings: Codable, Sendable, Equatable {
   // Execution.
   public var maxStepsPerTask: Int
   public var maxRepairsPerTask: Int
-  /// Seconds between post-check snapshots while waiting for the result, capped at 0.25.
+  /// Initial delay before the next post-check.
   public var settleDelay: Double
+  /// Maximum seconds spent polling a loading UI after an action.
+  public var maxWaitSeconds: Double
   /// Max candidates sent to the decision model (≤ the model's limit).
   public var maxCandidates: Int
 
@@ -103,6 +105,7 @@ public struct ReflexSettings: Codable, Sendable, Equatable {
     maxStepsPerTask: Int = 40,
     maxRepairsPerTask: Int = 3,
     settleDelay: Double = 0.15,
+    maxWaitSeconds: Double = 10,
     maxCandidates: Int = 60
   ) {
     self.speech = speech
@@ -135,6 +138,7 @@ public struct ReflexSettings: Codable, Sendable, Equatable {
     self.maxStepsPerTask = maxStepsPerTask
     self.maxRepairsPerTask = maxRepairsPerTask
     self.settleDelay = settleDelay
+    self.maxWaitSeconds = maxWaitSeconds
     self.maxCandidates = maxCandidates
   }
 
@@ -221,7 +225,7 @@ extension ReflexSettings {
     case speech, speechCommit, decision, planner, reasoning, reasoningDifficult, offeredModels, knownModels
     case thresholdsByModel, speechLanguage, speechMode, live, editBeforeSend, cleanTranscripts, transcriptCleanup, directAnswers, answer, workInBackground, blockedApps
     case sendScreenshots, logImages, planScreenshot, postCheckScreenshot, planCache, memory, showMindBadge, language, maxStepsPerTask, maxRepairsPerTask
-    case settleDelay, maxCandidates
+    case settleDelay, maxWaitSeconds, maxCandidates
   }
 
   /// Missing keys fall back to defaults, so a settings file from an older build still loads.
@@ -267,6 +271,7 @@ extension ReflexSettings {
     maxStepsPerTask = try c.decodeIfPresent(Int.self, forKey: .maxStepsPerTask) ?? d.maxStepsPerTask
     maxRepairsPerTask = try c.decodeIfPresent(Int.self, forKey: .maxRepairsPerTask) ?? d.maxRepairsPerTask
     settleDelay = try c.decodeIfPresent(Double.self, forKey: .settleDelay) ?? d.settleDelay
+    maxWaitSeconds = try c.decodeIfPresent(Double.self, forKey: .maxWaitSeconds) ?? d.maxWaitSeconds
     maxCandidates = try c.decodeIfPresent(Int.self, forKey: .maxCandidates) ?? d.maxCandidates
   }
 }

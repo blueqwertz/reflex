@@ -27,15 +27,23 @@ public enum ActionMapper {
 
   public static func primitive(for action: Action, target: ResolvedTarget) throws -> DriverPrimitive {
     switch action.kind {
-    case .openApp, .openURL, .wait, .generate, .show, .terminal:
+    case .openApp, .openURL, .wait, .generate, .show, .terminal, .delegate:
       throw Failure.notADriverAction(action.kind)
 
     case .press:
       switch target {
       case .element(let snapshotId, let element):
-        return .axAction(element: token(snapshotId: snapshotId, element: element), action: .press)
-      case .point(let p):
-        return .pointer(point: p, clickCount: 1)
+        let id = token(snapshotId: snapshotId, element: element)
+        if ["AXTextField", "AXTextArea", "AXSearchField"].contains(element.role),
+           !element.actions.contains(where: { $0 == "Press" || $0 == "AXPress" }) {
+          if let point = target.centerPoint { return .pointer(point: point, clickCount: 1) }
+          if element.settableAttributes.contains(where: { $0 == "Focused" || $0 == "AXFocused" }) {
+            return .axFocus(element: id)
+          }
+        }
+        return .axAction(element: id, action: .press)
+      case .point, .box:
+        return .pointer(point: target.centerPoint!, clickCount: 1)
       case .none:
         throw Failure.needsTarget(.press)
       }
@@ -46,7 +54,7 @@ public enum ActionMapper {
       switch target {
       case .element(let snapshotId, let element):
         return .axInsertText(element: token(snapshotId: snapshotId, element: element), text: text, replaceRange: nil)
-      case .point, .none:
+      case .point, .box, .none:
         // Typed into whatever has keyboard focus (after a click on the point, see `primitives`).
         return .text(text: text)
       }
@@ -69,7 +77,8 @@ public enum ActionMapper {
       switch target {
       case .element(let snapshotId, let element):
         return .axScroll(element: token(snapshotId: snapshotId, element: element), kind: scrollKind(direction))
-      case .point(let p):
+      case .point, .box:
+        let point = target.centerPoint!
         let lines = Double(max(1, action.amount ?? 1)) * 10
         let (dx, dy): (Double, Double) =
           switch direction {
@@ -78,7 +87,7 @@ public enum ActionMapper {
           case .left: (lines, 0)
           case .right: (-lines, 0)
           }
-        return .scroll(point: p, deltaX: dx, deltaY: dy)
+        return .scroll(point: point, deltaX: dx, deltaY: dy)
       case .none:
         return .axScroll(element: nil, kind: scrollKind(direction))
       }
@@ -103,8 +112,8 @@ public enum ActionMapper {
       let (text, submit) = splitSubmit(action.text ?? "")
       var steps: [DriverPrimitive]
       switch target {
-      case .point(let p):
-        steps = [.pointer(point: p, clickCount: 1)] + (text.isEmpty ? [] : [main])
+      case .point, .box:
+        steps = [.pointer(point: target.centerPoint!, clickCount: 1)] + (text.isEmpty ? [] : [main])
       case .element(let snapshotId, let element) where keyEvents:
         // A click focuses web and CEF fields for real; AX focus alone left Spotify's search
         // field unfocused, so the key events went nowhere.

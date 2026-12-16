@@ -93,12 +93,14 @@ public enum ActionKind: String, Codable, Sendable, Equatable, CaseIterable {
   /// `text` is the goal, `value` an optional name for the summary (`{{name}}`). Runs as a small
   /// agent loop; commands that change something need the user's OK.
   case terminal
+  /// One local UI objective whose action and target System 1 chooses.
+  case delegate
 
   /// Whether the action is aimed at one element (and therefore needs grounding).
   public var needsElement: Bool {
     switch self {
     case .press, .type, .setValue: true
-    case .scroll, .openApp, .key, .menu, .openURL, .wait, .generate, .show, .terminal: false
+    case .scroll, .openApp, .key, .menu, .openURL, .wait, .generate, .show, .terminal, .delegate: false
     }
   }
 }
@@ -162,7 +164,7 @@ public struct Action: Codable, Sendable, Equatable {
     }
     switch kind {
     case .openApp: try require(nonEmpty(bundleId) || nonEmpty(appName), "bundleId|appName")
-    case .press: break
+    case .press, .delegate: break
     case .type: try require(text != nil, "text")
     case .setValue: try require(value != nil, "value")
     case .key: try require(nonEmpty(keys), "keys")

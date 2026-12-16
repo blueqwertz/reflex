@@ -96,25 +96,16 @@ extension AppController {
     do {
       reasoning = try ModelFactory.reasoning(settings.reasoning, secrets: secrets)
     } catch {
-      log.notice("System 2 unavailable, fixed plans only: \(String(describing: error))")
+      log.notice("System 2 unavailable, Jev handles supported local actions: \(String(describing: error))")
     }
     let difficult: (any ReasoningModel)? = settings.reasoningDifficult.flatMap {
       try? ModelFactory.reasoning($0, secrets: secrets)
-    }
-    // The fast planner is optional: without its key, System 2 plans.
-    var planner: (any ReasoningModel)?
-    if let model = settings.planner {
-      do {
-        planner = try ModelFactory.reasoning(model, secrets: secrets)
-      } catch {
-        log.notice("fast planner unavailable, System 2 plans: \(String(describing: error))")
-      }
     }
     return Orchestrator(
       dependencies: Orchestrator.Dependencies(
         perceiver: pipeline.perceiver, candidates: CandidateBuilder(), actuator: pipeline.actuator,
         decision: decision, reasoning: reasoning, difficultReasoning: difficult, presenter: presenter,
-        log: pipeline.log, ownPid: Int(ProcessInfo.processInfo.processIdentifier), planner: planner,
+        log: pipeline.log, ownPid: Int(ProcessInfo.processInfo.processIdentifier),
         planCache: planCache, memory: settings.memory ? memory : nil, shell: LocalShell(),
         terminalDirectory: { await Self.finderFolder() }),
       settings: settings)

@@ -29,10 +29,16 @@ public struct Screenshot: Sendable, Equatable {
     self.frame = frame
   }
 
-  /// The global screen point at the center of a normalized box.
-  public func point(for box: NormalizedBox) -> DriverPoint {
-    DriverPoint(x: frame.x + box.centerX * frame.width, y: frame.y + box.centerY * frame.height)
+  /// Converts a normalized box to its full bounds in global screen points.
+  public func bounds(for box: NormalizedBox) -> DriverRect {
+    DriverRect(x: frame.x + box.left * frame.width, y: frame.y + box.top * frame.height,
+      width: (box.right - box.left) * frame.width, height: (box.bottom - box.top) * frame.height)
   }
+
+  public func point(for box: NormalizedBox) -> DriverPoint {
+    bounds(for: box).center
+  }
+
 }
 
 public struct AppObservation: Sendable, Equatable {
@@ -108,24 +114,34 @@ public protocol CandidateBuilding: Sendable {
   func outline(of snapshot: DriverSnapshotResult, excludingPid: Int?, limit: Int) -> [String]
 }
 
-public enum ResolvedTarget: Sendable, Equatable {
+extension DriverRect {
+  var center: DriverPoint { DriverPoint(x: x + width / 2, y: y + height / 2) }
+
+  func contains(_ point: DriverPoint) -> Bool {
+    x...x + width ~= point.x && y...y + height ~= point.y
+  }
+}
+
+public enum ResolvedTarget: Codable, Sendable, Equatable {
   /// An element of the snapshot `snapshotId`.
   case element(snapshotId: String, element: DriverElement)
   /// A global screen point (box grounding).
   case point(DriverPoint)
+  case box(DriverRect)
   case none
 
   public var centerPoint: DriverPoint? {
     switch self {
     case .element(_, let element):
-      element.frame.map { DriverPoint(x: $0.x + $0.width / 2, y: $0.y + $0.height / 2) }
+      element.frame?.center
+    case .box(let bounds): bounds.center
     case .point(let p): p
     case .none: nil
     }
   }
 }
 
-public struct ActionCommand: Sendable, Equatable {
+public struct ActionCommand: Codable, Sendable, Equatable {
   public var action: Action
   public var app: AppRef?
   public var windowId: Int?
@@ -142,7 +158,7 @@ public struct ActionCommand: Sendable, Equatable {
   }
 }
 
-public struct ActionReport: Sendable, Equatable {
+public struct ActionReport: Codable, Sendable, Equatable {
   public var route: String
   public var dispatched: Bool
   /// For open_app: the app that is now in front.

@@ -15,6 +15,7 @@ public struct TaskHistoryItem: Sendable, Equatable, Identifiable {
   public var escalations: [String]
   /// `provider:modelId` of every model that answered, in first-use order.
   public var models: [String]
+  public var events: [DecisionLogEntry] = []
 
   public init(
     id: String, started: Date, ended: Date? = nil, request: String = "", outcome: String? = nil,
@@ -41,7 +42,8 @@ public enum TaskHistory {
   public static func summarize(_ entries: [DecisionLogEntry]) -> [TaskHistoryItem] {
     var items: [String: TaskHistoryItem] = [:]
     var order: [String] = []
-    for entry in entries.sorted(by: { $0.time < $1.time }) {
+    let ordered = entries.sorted { $0.time < $1.time }
+    for entry in ordered {
       var item = items[entry.taskId] ?? {
         order.append(entry.taskId)
         return TaskHistoryItem(id: entry.taskId, started: entry.time)
@@ -55,7 +57,8 @@ public enum TaskHistory {
       case .decision: item.decisionCalls += 1
       case .reasoning: item.reasoningCalls += 1
       case .escalation: if let reason = entry.reason { item.escalations.append(reason) }
-      case .action: break
+      case .action, .wait, .postCheck: break
+      case .taskStart: item.request = entry.detail ?? ""
       case .task:
         if let stats = entry.stats {
           item.request = stats.request
@@ -71,7 +74,12 @@ public enum TaskHistory {
       }
       items[entry.taskId] = item
     }
-    return order.compactMap { items[$0] }.sorted { $0.started > $1.started }
+    let events = Dictionary(grouping: ordered.filter { $0.kind != .task && $0.kind != .taskStart }, by: \.taskId)
+    return order.compactMap { id in
+      guard var item = items[id] else { return nil }
+      item.events = events[id] ?? []
+      return item
+    }.sorted { $0.started > $1.started }
   }
 
   /// Reads the newest `days` log files of `directory` and summarizes them. Unreadable lines are
@@ -81,15 +89,14 @@ public enum TaskHistory {
     let logs = files.filter { $0.lastPathComponent.hasPrefix("decisions-") && $0.pathExtension == "jsonl" }
       .sorted { $0.lastPathComponent > $1.lastPathComponent }
       .prefix(days)
-    return summarize(logs.flatMap { DecisionLog.readLenient($0) })
+    return summarize(logs.reversed().flatMap { DecisionLog.readLenient($0) })
   }
 }
 
 extension DecisionLog {
   /// Like `read`, but skips lines that do not decode.
   public static func readLenient(_ url: URL) -> [DecisionLogEntry] {
-    let decoder = JSONDecoder()
-    decoder.dateDecodingStrategy = .iso8601
+    let decoder = Self.decoder()
     guard let text = try? String(contentsOf: url, encoding: .utf8) else { return [] }
     return text.split(separator: "\n").compactMap { try? decoder.decode(DecisionLogEntry.self, from: Data($0.utf8)) }
   }

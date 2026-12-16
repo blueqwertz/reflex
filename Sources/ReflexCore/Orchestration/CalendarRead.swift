@@ -18,9 +18,9 @@ public enum CalendarRead {
       options: .regularExpression) != nil
   }
 
-  static func applies(to request: String, earlier: [String], decision: any DecisionModel) async throws -> Bool {
+  static func classificationRequest(_ request: String, earlier: [String]) -> DecisionRequest {
     let state = (earlier.suffix(2) + ["Current request: \(request)"]).joined(separator: "\n")
-    let input = DecisionRequest(
+    return DecisionRequest(
       state: state,
       questions: [Question(
         id: questionID,
@@ -31,7 +31,6 @@ public enum CalendarRead {
           any request to book, edit or cancel an event, or anything else that must be done with the result.
           """,
         kind: .yesNo())])
-    return (try await decision.decide(input)[questionID]?.yesProbability ?? 0) >= 0.9
   }
 
   /// Calendar's sidebar exposes its month as an AXGrid, with weekday labels and day numbers.
