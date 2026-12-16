@@ -3,6 +3,7 @@ import AIComputerDriverKit
 /// A focus-independent AX write with a known inverse, tied to the same field and window.
 struct SpeculativeFieldWrite {
   enum Outcome { case committed, sequential, unknown }
+  enum Check { case focus, postcondition }
 
   struct Field {
     let element: DriverElement
@@ -15,25 +16,51 @@ struct SpeculativeFieldWrite {
   let successor: Step
   let original: String
   let action: Action
+  let check: Check
   private let element: DriverElement
 
-  init?(step: Step, successor: Step, target: ResolvedTarget) {
-    guard step.action.kind == .press, step.risk != .irreversible, successor.risk != .irreversible,
-          let spec = step.target, successor.target == spec, successor.effectivePrecondition == nil,
-          case .element(_, let element) = target, Self.isWritableField(element),
-          let original = element.value,
-          let value = switch successor.action.kind {
-          case .setValue: successor.action.value
-          case .type where original.isEmpty: successor.action.text
-          default: nil as String?
-          },
-          value != original, !value.contains(where: { $0.isNewline || $0 == "⏎" }),
+  init?(step: Step, successor: Step, target: ResolvedTarget, before: AppObservation) {
+    guard step.risk != .irreversible, successor.risk != .irreversible,
+          let spec = successor.target, successor.effectivePrecondition == nil,
+          case .element(_, let first) = target, Self.isWritableField(first),
           !RiskyRequest.matches(successor.intent)
+    else { return nil }
+
+    let element: DriverElement
+    let check: Check
+    switch (step.action.kind, successor.action.kind) {
+    case (.press, .type), (.press, .setValue):
+      guard step.target == spec else { return nil }
+      element = first
+      check = .focus
+    case (.setValue, .setValue):
+      guard step.target != spec,
+            let match = Self.uniqueField(for: spec, in: before.snapshot), match.index != first.index
+      else { return nil }
+      element = match
+      check = .postcondition
+    default: return nil
+    }
+    guard let original = element.value,
+          successor.action.kind != .type || original.isEmpty,
+          let value = successor.action.kind == .type ? successor.action.text : successor.action.value,
+          value != original, !value.contains(where: { $0.isNewline || $0 == "⏎" })
     else { return nil }
     self.successor = successor
     self.element = element
     self.original = original
+    self.check = check
     self.action = Action(kind: .setValue, value: value)
+  }
+
+  private static func uniqueField(for target: TargetSpec, in snapshot: DriverSnapshotResult?) -> DriverElement? {
+    guard let snapshot, let role = target.roleHint else { return nil }
+    let names = Set((target.textHints ?? []) + [target.description])
+    let matches = snapshot.elements.filter { element in
+      Self.isWritableField(element) && element.role == role
+        && (element.label.map(names.contains) == true || element.identifier.map(names.contains) == true)
+    }
+    return matches.count == 1 ? matches.first : nil
   }
 
   private static func isWritableField(_ field: DriverElement) -> Bool {

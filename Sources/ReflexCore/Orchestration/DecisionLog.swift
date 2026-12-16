@@ -124,7 +124,7 @@ public actor DecisionLog {
     let encoder = JSONEncoder()
     encoder.dateEncodingStrategy = .custom { date, encoder in
       var value = encoder.singleValueContainer()
-      try value.encode(date.ISO8601Format(.iso8601.year().month().day().time(includingFractionalSeconds: true)))
+      try value.encode(Date.ISO8601FormatStyle(includingFractionalSeconds: true).format(date))
     }
     encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
     self.encoder = encoder

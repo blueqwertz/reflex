@@ -318,21 +318,25 @@ public actor Orchestrator {
         let successor = !isLastStep && executed < settings.maxStepsPerTask
           ? try? fillingGenerated(plan.steps[index + 1]) : nil
         let result: StepResult
-        if dispatchedSuccessor == step.id {
-          dispatchedSuccessor = nil
-          switch try await postCheck(step, attempt: 1, retryable: false) {
-          case .done: result = .done
-          case .escalate(let reason): result = .escalate(reason)
-          default: result = .escalate(.actionOutcomeUnknown)
-          }
-        } else {
-          do {
+        let verifyingSpeculation = dispatchedSuccessor == step.id
+        dispatchedSuccessor = nil
+        do {
+          if verifyingSpeculation {
+            switch try await postCheck(step, attempt: 1, retryable: false) {
+            case .done: result = .done
+            case .escalate(let reason): result = .escalate(reason)
+            default: result = .escalate(.actionOutcomeUnknown)
+            }
+          } else {
             result = try await runStep(step, successor: successor)
-          } catch {
-            try Task.checkCancellation()
-            lastDecisionSummary.append(String(describing: error))
-            result = .escalate(.decisionRequested)
           }
+        } catch {
+          try Task.checkCancellation()
+          lastDecisionSummary.append(String(describing: error))
+          result = .escalate(verifyingSpeculation ? .actionOutcomeUnknown : .decisionRequested)
+        }
+        if verifyingSpeculation, case .escalate = result {
+          lastDecisionSummary.append("Step \(step.id) was dispatched speculatively. Inspect its effect before repeating it.")
         }
         switch result {
         case .doneWithSuccessor(let successorId):
@@ -864,11 +868,13 @@ public actor Orchestrator {
 
       actedBefore = true
       if dispatched, attempt == 1, let successor,
-         let write = SpeculativeFieldWrite(step: step, successor: successor, target: target) {
+         let write = SpeculativeFieldWrite(step: step, successor: successor, target: target, before: observation) {
         switch try await speculate(write, after: step, app: app, window: observation.windowId) {
         case .committed: return .doneWithSuccessor(successor.id)
         case .sequential: break
-        case .unknown: return .escalate(.actionOutcomeUnknown)
+        case .unknown:
+          lastDecisionSummary.append("Step \(successor.id) may have written its value. Restoration could not be verified.")
+          return .escalate(.actionOutcomeUnknown)
         }
       }
       switch try await postCheck(step, attempt: attempt, retryable: !outcomeUnknown, target: target) {
@@ -887,28 +893,45 @@ public actor Orchestrator {
     guard let field = write.field(in: view, window: window), field.value == write.original else {
       return .sequential
     }
-    let request = StateComposer.focusCheck(step: step, successor: write.successor, observation: view, field: field,
-      visualBox: deps.decision.capabilities.supports(.box(imageRef: "")))
-    // The focus check sees a frozen pre-write snapshot. The driver writes only to the AX
-    // element token from that snapshot, so a failed click cannot redirect the text.
-    async let focus = decide(request, step: step, phase: "speculative-focus")
+    let request: DecisionRequest
+    let phase: String
+    switch write.check {
+    case .focus:
+      request = StateComposer.focusCheck(step: step, successor: write.successor, observation: view, field: field,
+        visualBox: deps.decision.capabilities.supports(.box(imageRef: "")))
+      phase = "speculative-focus"
+    case .postcondition:
+      let outline = view.snapshot.map { deps.candidates.outline(of: $0, excludingPid: deps.ownPid, limit: 60) } ?? []
+      request = StateComposer.postCheck(step: step, observation: view, outline: outline)
+      phase = "speculative-post"
+    }
+    // The check sees a frozen snapshot from before the write. The successor is bound to the
+    // AX element token from that snapshot and has a value we can restore on failure.
+    async let check = decide(request, step: step, phase: phase)
     let report: ActionReport
     do {
       report = try await dispatch(
         ActionCommand(action: write.action, app: app, windowId: window, target: field.target),
         stepId: write.successor.id, phase: "speculative-write")
     } catch let error as ActuationError where !error.mayHaveDispatched {
-      _ = try? await focus
+      _ = try? await check
       try Task.checkCancellation()
       return .sequential
     } catch {
       try Task.checkCancellation()
       return try await restore(write, app: app, window: window)
     }
-    let result = try? await focus
+    let result = try? await check
     try Task.checkCancellation()
-    let confirmed = result.map { write.confirmsFocus($0, view: view, field: field, policy: policy) } ?? false
-    await logEntry(.postCheck, stepId: step.id, reason: "speculative-focus", detail: confirmed ? "confirmed" : "rejected")
+    let confirmed = result.map { result in
+      switch write.check {
+      case .focus: return write.confirmsFocus(result, view: view, field: field, policy: policy)
+      case .postcondition:
+        return (result[StateComposer.QuestionID.postcondition]?.yesProbability ?? 0) >= policy.thresholds.postcondition
+          && (result[StateComposer.QuestionID.anomaly]?.yesProbability ?? 1) <= policy.thresholds.anomaly
+      }
+    } ?? false
+    await logEntry(.postCheck, stepId: step.id, reason: phase, detail: confirmed ? "confirmed" : "rejected")
     guard report.dispatched else { return .sequential }
     if confirmed { return .committed }
     return try await restore(write, app: app, window: window)

@@ -92,6 +92,7 @@ actor ScriptedDecision: DecisionModel {
   var post: [(postcondition: Double, anomaly: Double, next: String)] = [(0.95, 0.02, "done")]
   private(set) var requests: [DecisionRequest] = []
   private var postIndex = 0
+  private var postDelay: Duration = .zero
 
   init(supportsImages: Bool = false) {
     capabilities = DecisionCapabilities(
@@ -108,6 +109,7 @@ actor ScriptedDecision: DecisionModel {
     if let difficulty { self.difficulty = difficulty }
   }
   func set(readCalendar: Double) { self.readCalendar = readCalendar }
+  func set(postDelay: Duration) { self.postDelay = postDelay }
   func set(post: [(Double, Double, String)]) { self.post = post.map { ($0.0, $0.1, $0.2) } }
 
   func decide(_ request: DecisionRequest) async throws -> DecisionResult {
@@ -124,6 +126,7 @@ actor ScriptedDecision: DecisionModel {
     }
     if ids.contains(StateComposer.QuestionID.box), let box { answers[StateComposer.QuestionID.box] = box }
     if ids.contains(StateComposer.QuestionID.postcondition) {
+      if postDelay > .zero { try await Task.sleep(for: postDelay) }
       let p = post[min(postIndex, post.count - 1)]
       postIndex += 1
       answers[StateComposer.QuestionID.postcondition] = .yesNo(probability: p.postcondition)

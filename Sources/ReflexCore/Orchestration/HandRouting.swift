@@ -17,7 +17,9 @@ struct HandRouting {
         id: step.id, intent: step.intent, action: action, target: target, precondition: step.precondition,
         postcondition: postcondition ?? step.postcondition, risk: step.risk))
     }
-    for app in apps where step.intent.localizedCaseInsensitiveContains(app) && !app.isEmpty {
+    var matchingApps = apps.filter { !$0.isEmpty && step.intent.localizedCaseInsensitiveContains($0) }
+    if matchingApps.isEmpty, let name = Self.explicitAppName(in: step.intent) { matchingApps = [name] }
+    for app in matchingApps {
       add(Action(kind: .openApp, appName: app), postcondition: "\(app) has an open window.")
     }
     if let url = Self.webURL(in: step.intent) {
@@ -85,6 +87,18 @@ struct HandRouting {
           option.first == "a", let index = Int(option.dropFirst()), actions.indices.contains(index)
     else { return nil }
     return actions[index]
+  }
+
+  private static func explicitAppName(in request: String) -> String? {
+    let words = request.split(whereSeparator: \.isWhitespace)
+    guard let verb = words.first?.lowercased(), ["öffne", "starte", "open", "launch"].contains(verb)
+    else { return nil }
+    let names = words.dropFirst()
+    guard (1...4).contains(names.count), names.allSatisfy({ word in
+      !["und", "dann", "and", "then"].contains(word.lowercased())
+        && word.allSatisfy { $0.isLetter || $0.isNumber || $0 == "-" }
+    }) else { return nil }
+    return names.joined(separator: " ")
   }
 
   private static func webURL(in request: String) -> String? {
