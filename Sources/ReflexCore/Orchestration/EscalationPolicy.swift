@@ -71,11 +71,12 @@ public struct EscalationPolicy: Sendable, Equatable {
   }
 
   /// After the action: postcondition, anomaly and System 1's own `next` choice.
-  /// `attempt` counts this step's attempts so far (1 = first), `waits` the waits already spent.
+  /// `attempt` counts this step's attempts so far (1 = first), `waits` the uncertain checks already repeated.
   /// `retryable` is false for steps that must not simply be repeated (irreversible, typing).
   public func judgePostAction(
     postcondition: Double?, anomaly: Double?, next: String?, attempt: Int, waits: Int, retryable: Bool,
-    nextDoneProbability: Double? = nil, intent: Double? = nil
+    nextDoneProbability: Double? = nil, intent: Double? = nil, loadingWindowOpen: Bool = true,
+    settles: Bool = true, maxAttempts: Int? = nil, keepLooking: Bool = false
   ) -> PostAction {
     if let anomaly, anomaly > thresholds.anomaly { return .escalate(.anomaly) }
     if let postcondition, postcondition >= thresholds.postcondition { return .done }
@@ -91,11 +92,19 @@ public struct EscalationPolicy: Sendable, Equatable {
     }
     if post >= thresholds.postconditionNotNo, nextDone >= thresholds.nextDone { return .done }
     if next == "escalate" { return .escalate(.decisionRequested) }
-    if next == "wait" || next == "done", waits < thresholds.maxWaits {
-      // `done` with a weak postcondition: give the UI a moment before judging again.
+    if next == "wait" { return loadingWindowOpen ? .wait : .escalate(.postconditionFailed) }
+    // Navigation (open_url, open_app) cannot be repeated and the alternative is a repair by
+    // System 2: keep looking while the result may still arrive (Spotify showed an empty panel
+    // for over two seconds after spotify:search:…).
+    if keepLooking { return .wait }
+    // `settles` is false for scrolling: nothing loads, and an unmet goal ("scroll to the end")
+    // needs another scroll, not another look.
+    if settles, waits < thresholds.maxWaits, waits == 0 || next == "done" {
+      // The first observation can still show the previous screen, even when S1 suggests
+      // retrying. Check again before repeating the action or escalating a weak result.
       return .wait
     }
-    if retryable, attempt < thresholds.maxAttempts { return .retry }
+    if retryable, attempt < (maxAttempts ?? thresholds.maxAttempts) { return .retry }
     return .escalate(.postconditionFailed)
   }
 }

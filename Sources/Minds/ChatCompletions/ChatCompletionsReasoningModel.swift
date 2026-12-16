@@ -270,6 +270,15 @@ extension ChatCompletionsReasoningModel: TranscriptCleaning {
 }
 
 extension ChatCompletionsReasoningModel {
+  public func readCalendar(_ request: CalendarReadRequest) async throws -> CalendarReadReply {
+    try await complete(
+      schemaName: "calendar_read", schema: ClaudePlanSchema.calendarSchema,
+      prompt: ClaudePlanSchema.calendarPrompt(request), screenshot: request.screenshot,
+      system: ClaudePlanSchema.calendarRules + "\nAnswer only with the JSON object the response schema describes.") {
+        try $0.decode(CalendarReadReply.self)
+      }
+  }
+
   public func nextTerminalMove(_ request: TerminalRequest) async throws -> TerminalMove {
     try await complete(
       schemaName: "command", schema: ClaudePlanSchema.terminalSchema,

@@ -34,6 +34,10 @@ public struct StatusText: Sendable {
   }
   public func refusedCommand(_ reason: String) -> String { t("Nicht ausgeführt: \(reason)", "Not run: \(reason)") }
   public var noApp: String { t("Keine aktive App gefunden", "No active app found") }
+  public var readingCalendar: String { t("Lese Kalender", "Reading Calendar") }
+  public var calendarUnreadable: String {
+    t("Der angefragte Zeitraum war im Kalender nicht vollständig lesbar.", "The requested time range could not be fully read in Calendar.")
+  }
 
   public func blocked(_ app: AppRef) -> String {
     t("\(app.displayName) steht auf der Sperrliste", "\(app.displayName) is on the block list")

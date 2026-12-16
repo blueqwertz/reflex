@@ -106,8 +106,12 @@ public enum ActionMapper {
       case .point(let p):
         steps = [.pointer(point: p, clickCount: 1)] + (text.isEmpty ? [] : [main])
       case .element(let snapshotId, let element) where keyEvents:
-        steps = [.axFocus(element: token(snapshotId: snapshotId, element: element))]
-          + (text.isEmpty ? [] : [.text(text: text)])
+        // A click focuses web and CEF fields for real; AX focus alone left Spotify's search
+        // field unfocused, so the key events went nowhere.
+        let focus: DriverPrimitive =
+          if let center = target.centerPoint { .pointer(point: center, clickCount: 1) }
+          else { .axFocus(element: token(snapshotId: snapshotId, element: element)) }
+        steps = [focus] + (text.isEmpty ? [] : [.text(text: text)])
       default:
         steps = text.isEmpty ? [] : [main]
       }
@@ -129,6 +133,16 @@ public enum ActionMapper {
       submit = true
     }
     return (text, submit)
+  }
+
+  /// App URIs take no form encoding: Spotify searched for "Bob+Marley" literally. In
+  /// non-web schemes a "+" or a space in the plan's URL means a space, sent as %20.
+  public static func normalizedURL(_ raw: String) -> String {
+    let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard let colon = trimmed.firstIndex(of: ":") else { return trimmed }
+    let scheme = trimmed[..<colon].lowercased()
+    if ["http", "https", "file", "mailto"].contains(scheme) { return trimmed }
+    return trimmed.replacingOccurrences(of: "+", with: "%20").replacingOccurrences(of: " ", with: "%20")
   }
 
   /// Apps whose text fields need key events (see `primitives`): Chromium browsers by bundle id;

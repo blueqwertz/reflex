@@ -69,6 +69,24 @@ import Testing
     #expect(content.arrayValue?.last?["image_url"]?["url"]?.stringValue == "data:image/jpeg;base64,/9g=")
   }
 
+  @Test func calendarReadSendsTheWeekScreenshotAndAccessibilityTextTogether() async throws {
+    let transport = FakeTransport([Self.reply(#"{"next":"answer","text":"Morgen von 12:00 bis 14:00 Uhr.","date":""}"#)])
+    let image = ImageAsset(ref: "week", data: Data([0xFF, 0xD8]), format: .jpeg, pixelWidth: 800, pixelHeight: 600)
+    let result = try await model(transport).readCalendar(
+      CalendarReadRequest(request: "Morgen 2h freien Slot finden", timezone: "Europe/Vienna",
+                          content: ["Week · Thursday · 08:00–18:00"], screenshot: image))
+    #expect(result.next == .answer)
+    let request = try #require(await transport.requests.first)
+    let body = try json(request.body)
+    let messages = try #require(body["messages"] as? [NSDictionary])
+    let parts = try #require(messages[1]["content"] as? [NSDictionary])
+    let prompt = try #require(parts.first?["text"] as? String)
+    #expect(prompt.contains("Morgen 2h freien Slot finden"))
+    #expect(prompt.contains("Europe/Vienna"))
+    #expect(prompt.contains("Week · Thursday · 08:00–18:00"))
+    #expect((parts.last?["image_url"] as? NSDictionary)?["url"] as? String == "data:image/jpeg;base64,/9g=")
+  }
+
   @Test func invalidAnswerIsSentBackOnce() async throws {
     let fenced = "```json\n" + Self.planJSON + "\n```"
     let transport = FakeTransport([Self.reply(#"{"goal":"x","steps":[]}"#), Self.reply(fenced)])

@@ -76,7 +76,8 @@ public enum StateComposer {
 
   /// Grounding (when the step targets an element and there are candidates), risk, precondition.
   public static func preCheck(
-    step: Step, observation: AppObservation, candidates: CandidateSet?, outline: [String]
+    step: Step, observation: AppObservation, candidates: CandidateSet?, outline: [String],
+    alreadyDoneCheck: Bool = false
   ) -> PreCheck {
     var lines = header(observation, step: step)
     if let candidates, !candidates.candidates.isEmpty {
@@ -96,7 +97,7 @@ public enum StateComposer {
         Question(
           id: QuestionID.grounding,
           instructions:
-            "Which element is the target for the current step (\(step.intent))? Target: \(step.target?.description ?? step.intent)",
+            "Which element is the target for the current step (\(step.intent))? Target: \(step.target?.description ?? step.intent). The described position was written before anyone saw the screen and can be wrong: choose the element that serves this purpose, wherever it is.",
           kind: .choice(options)))
     }
     questions.append(
@@ -105,8 +106,19 @@ public enum StateComposer {
         instructions:
           "Doing the planned action now sends a message, deletes data, pays, publishes, submits a form, or otherwise cannot be undone.",
         kind: .yesNo(whenTrue: "irreversible or externally visible", whenFalse: "harmless or easy to undo")))
-    if let pre = step.effectivePrecondition {
+    // Scrolling is harmless and repeatable: a precondition judged from an outline that misses the
+    // drawn content ("the module list is visible": 0.21 on the open module page) only cost repairs.
+    if step.action.kind != .scroll, let pre = step.effectivePrecondition {
       questions.append(Question(id: QuestionID.precondition, instructions: pre, kind: .yesNo()))
+    }
+    // Before repeating an action: the first try may have worked after the post-check looked
+    // (Canvas: "Module" clicked again on the already open module page).
+    if alreadyDoneCheck, !step.postcondition.isEmpty {
+      questions.append(
+        Question(
+          id: QuestionID.postcondition,
+          instructions: "The goal of the current step is already reached on the screen now: \(step.postcondition)",
+          kind: .yesNo()))
     }
     return PreCheck(
       request: DecisionRequest(
@@ -125,7 +137,8 @@ public enum StateComposer {
       questions: [
         Question(
           id: QuestionID.box,
-          instructions: "In \(shot.image.ref), locate: \(step.target?.description ?? step.intent)",
+          instructions:
+            "In \(shot.image.ref), locate: \(step.target?.description ?? step.intent). The described position can be wrong: if it is not there, locate the element that serves the step (\(step.intent)) elsewhere.",
           kind: .box(imageRef: shot.image.ref))
       ])
   }
@@ -134,7 +147,7 @@ public enum StateComposer {
 
   public static let nextOptions = [
     ChoiceOption("done", "The step achieved its goal"),
-    ChoiceOption("wait", "The app is still loading or animating; check again shortly"),
+    ChoiceOption("wait", "The app shows signs of ongoing loading or a transition; check again shortly"),
     ChoiceOption("retry", "The action had no effect and should be tried again"),
     ChoiceOption("escalate", "Something unexpected happened; the plan needs to be rethought"),
   ]
@@ -163,10 +176,10 @@ public enum StateComposer {
         Question(
           id: QuestionID.anomaly,
           instructions:
-            "An unexpected dialog, alert, error message, permission prompt or loading screen is visible that the current step did not intend.",
+            "An unexpected dialog, alert, error message or permission prompt is visible. Ordinary loading after the action is expected.",
           kind: .yesNo()),
         Question(
-          id: QuestionID.next, instructions: "What should happen next for the current step?",
+          id: QuestionID.next, instructions: "What should happen next for the current step? Choose wait while the interface is still loading or transitioning; an empty or blank content area right after navigating means it is still loading.",
           kind: .choice(nextOptions)),
       ])
   }

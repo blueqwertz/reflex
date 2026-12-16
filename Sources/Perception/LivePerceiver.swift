@@ -43,6 +43,14 @@ public actor LivePerceiver: Perceiver {
     }
   }
 
+  public func runningApp(bundleId: String) async -> AppRef? {
+    await MainActor.run {
+      NSRunningApplication.runningApplications(withBundleIdentifier: bundleId).first.map {
+        AppRef(pid: Int($0.processIdentifier), bundleId: $0.bundleIdentifier, name: $0.localizedName)
+      }
+    }
+  }
+
   public func observe(_ app: AppRef, includeScreenshot: Bool) async throws -> AppObservation {
     if let bundle = app.bundleId?.lowercased(), blockedBundleIds.contains(bundle) {
       return AppObservation(app: app, blocked: true)

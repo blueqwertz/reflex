@@ -45,6 +45,12 @@ private let point = DriverPoint(x: 10, y: 20)
     #expect(ActionMapper.splitSubmit("a\nb") == ("a\nb", false))
   }
 
+  @Test func appURIsSendSpacesAsPercent20() {
+    #expect(ActionMapper.normalizedURL("spotify:search:Bob+Marley") == "spotify:search:Bob%20Marley")
+    #expect(ActionMapper.normalizedURL("spotify:search:Bob Marley") == "spotify:search:Bob%20Marley")
+    #expect(ActionMapper.normalizedURL("https://google.com/search?q=a+b") == "https://google.com/search?q=a+b")
+  }
+
   @Test func setValueNeedsAnElement() throws {
     #expect(
       try ActionMapper.primitive(for: Action(kind: .setValue, value: "42"), target: .element(snapshotId: "s1", element: field))

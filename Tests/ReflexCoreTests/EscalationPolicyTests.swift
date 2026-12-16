@@ -39,9 +39,27 @@ import Testing
     #expect(policy.judgePostAction(postcondition: 0.9, anomaly: 0.9, next: "done", attempt: 1, waits: 0, retryable: true) == .escalate(.anomaly))
     #expect(policy.judgePostAction(postcondition: 0.2, anomaly: 0, next: "escalate", attempt: 1, waits: 0, retryable: true) == .escalate(.decisionRequested))
     #expect(policy.judgePostAction(postcondition: 0.5, anomaly: 0, next: "done", attempt: 1, waits: 0, retryable: true) == .wait)
-    #expect(policy.judgePostAction(postcondition: 0.5, anomaly: 0, next: "wait", attempt: 1, waits: 3, retryable: true) == .retry)
-    #expect(policy.judgePostAction(postcondition: 0.1, anomaly: 0, next: "retry", attempt: 2, waits: 0, retryable: true) == .escalate(.postconditionFailed))
-    #expect(policy.judgePostAction(postcondition: 0.1, anomaly: 0, next: "retry", attempt: 1, waits: 0, retryable: false) == .escalate(.postconditionFailed))
+    #expect(policy.judgePostAction(postcondition: 0.5, anomaly: 0, next: "wait", attempt: 1, waits: 3, retryable: true) == .wait)
+    #expect(policy.judgePostAction(postcondition: 0.5, anomaly: 0, next: "wait", attempt: 1, waits: 0, retryable: true, loadingWindowOpen: false) == .escalate(.postconditionFailed))
+    #expect(policy.judgePostAction(postcondition: 0.9, anomaly: 0, next: "wait", attempt: 1, waits: 0, retryable: true, loadingWindowOpen: false) == .done)
+    #expect(policy.judgePostAction(postcondition: 0.1, anomaly: 0, next: "retry", attempt: 2, waits: 0, retryable: true) == .wait)
+    #expect(policy.judgePostAction(postcondition: 0.1, anomaly: 0, next: "retry", attempt: 2, waits: 1, retryable: true) == .escalate(.postconditionFailed))
+    #expect(policy.judgePostAction(postcondition: 0.1, anomaly: 0, next: "retry", attempt: 1, waits: 1, retryable: false) == .escalate(.postconditionFailed))
+  }
+
+  /// Scrolling: no look-again for loading, scroll again (up to the scroll limit) instead.
+  @Test func scrollingRepeatsInsteadOfWaiting() throws {
+    #expect(policy.judgePostAction(postcondition: 0.02, anomaly: 0, next: "done", attempt: 1, waits: 0, retryable: true, settles: false, maxAttempts: 5) == .retry)
+    #expect(policy.judgePostAction(postcondition: 0.02, anomaly: 0, next: "done", attempt: 4, waits: 0, retryable: true, settles: false, maxAttempts: 5) == .retry)
+    #expect(policy.judgePostAction(postcondition: 0.02, anomaly: 0, next: "done", attempt: 5, waits: 0, retryable: true, settles: false, maxAttempts: 5) == .escalate(.postconditionFailed))
+    #expect(policy.judgePostAction(postcondition: 0.02, anomaly: 0, next: "wait", attempt: 1, waits: 0, retryable: true, settles: false, maxAttempts: 5) == .wait)
+  }
+
+  /// Navigation keeps looking instead of escalating while the result may still arrive.
+  @Test func navigationKeepsLooking() throws {
+    #expect(policy.judgePostAction(postcondition: 0.03, anomaly: 0, next: "done", attempt: 1, waits: 3, retryable: false, keepLooking: true) == .wait)
+    #expect(policy.judgePostAction(postcondition: 0.03, anomaly: 0, next: "done", attempt: 1, waits: 3, retryable: false, keepLooking: false) == .escalate(.postconditionFailed))
+    #expect(policy.judgePostAction(postcondition: 0.03, anomaly: 0, next: "escalate", attempt: 1, waits: 0, retryable: false, keepLooking: true) == .escalate(.decisionRequested))
   }
 
   /// The orf.at case: page open, `next` done 0.93, compound postcondition only 0.55.

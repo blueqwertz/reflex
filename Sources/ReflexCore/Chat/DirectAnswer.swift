@@ -77,7 +77,7 @@ public enum RequestRouter {
         Question(
           id: questionID,
           instructions:
-            "The request only asks for information or a conversation reply that can be given in words from general knowledge or a web search (weather, facts, explanations, advice, calculations, translations of text written in the request). It does not ask to open, click, type, write into, send, change or read anything on this Mac or its screen.",
+            "The request only asks for information or a conversation reply that can be given in words from general knowledge or a web search (weather, facts, explanations, advice, calculations, translations of text written in the request). It does not ask to open, click, type, write into, send, change or read anything on this Mac or its screen. Checking the user's appointments or finding a free slot in their schedule requires reading their Calendar.",
           kind: .yesNo())
       ])
   }

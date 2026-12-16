@@ -14,7 +14,7 @@ extension AppController {
     answerTask?.cancel()
     answerTask = nil
     let recent = ContextCarry.recent(session)
-    let command = RequestRouter.looksLikeCommand(request)
+    let command = RequestRouter.looksLikeCommand(request) || CalendarRead.looksLikeAvailabilityRequest(request)
     let answerer = settings.directAnswers && !command ? ModelFactory.answerer(settings, secrets: secrets) : nil
     guard let decision = try? ModelFactory.decision(settings.decision, secrets: secrets),
       answerer != nil || !recent.isEmpty

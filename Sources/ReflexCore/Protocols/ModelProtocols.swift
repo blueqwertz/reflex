@@ -189,6 +189,7 @@ public protocol ReasoningModel: Sendable {
   func repair(_ request: RepairRequest) async throws -> PlanPatch
   /// Writes the text a `generate` step asks for. Returns only the text to insert.
   func generate(_ request: GenerationRequest) async throws -> String
+  func readCalendar(_ request: CalendarReadRequest) async throws -> CalendarReadReply
   /// The next shell command of a `terminal` step, or done with a summary.
   func nextTerminalMove(_ request: TerminalRequest) async throws -> TerminalMove
   /// Opens the connection ahead of the first call (panel opened, Phase 7). Best effort.
@@ -198,5 +199,6 @@ public protocol ReasoningModel: Sendable {
 extension ReasoningModel {
   public func warmUp() async {}
   public func generate(_ request: GenerationRequest) async throws -> String { throw GenerationError.unsupported }
+  public func readCalendar(_ request: CalendarReadRequest) async throws -> CalendarReadReply { throw GenerationError.unsupported }
   public func nextTerminalMove(_ request: TerminalRequest) async throws -> TerminalMove { throw TerminalError.unsupported }
 }

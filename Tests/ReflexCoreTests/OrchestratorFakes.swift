@@ -86,6 +86,7 @@ actor ScriptedDecision: DecisionModel {
   var risk = 0.05
   var precondition = 0.95
   var box: Answer?
+  var readCalendar = 0.0
   var post: [(postcondition: Double, anomaly: Double, next: String)] = [(0.95, 0.02, "done")]
   private(set) var requests: [DecisionRequest] = []
   private var postIndex = 0
@@ -100,12 +101,14 @@ actor ScriptedDecision: DecisionModel {
   func set(risk: Double) { self.risk = risk }
   func set(precondition: Double) { self.precondition = precondition }
   func set(box: Answer?) { self.box = box }
+  func set(readCalendar: Double) { self.readCalendar = readCalendar }
   func set(post: [(Double, Double, String)]) { self.post = post.map { ($0.0, $0.1, $0.2) } }
 
   func decide(_ request: DecisionRequest) async throws -> DecisionResult {
     requests.append(request)
     var answers: [String: Answer] = [:]
     let ids = Set(request.questions.map(\.id))
+    if ids.contains(CalendarRead.questionID) { answers[CalendarRead.questionID] = .yesNo(probability: readCalendar) }
     if ids.contains(StateComposer.QuestionID.grounding) { answers[StateComposer.QuestionID.grounding] = grounding }
     if ids.contains(StateComposer.QuestionID.risk) { answers[StateComposer.QuestionID.risk] = .yesNo(probability: risk) }
     if ids.contains(StateComposer.QuestionID.precondition) {
@@ -130,11 +133,20 @@ actor FakeReasoning: ReasoningModel {
   private(set) var repairRequests: [RepairRequest] = []
   private(set) var planContexts: [ReasoningContext] = []
   private(set) var generationRequests: [GenerationRequest] = []
+  private(set) var calendarRequests: [CalendarReadRequest] = []
+  var calendarReplies: [CalendarReadReply] = []
   var generatedText = "Kurz: Österreich will wieder Strom exportieren."
   var terminalMoves: [TerminalMove] = []
   private(set) var terminalRequests: [TerminalRequest] = []
 
   func set(terminalMoves: [TerminalMove]) { self.terminalMoves = terminalMoves }
+  func set(calendarReplies: [CalendarReadReply]) { self.calendarReplies = calendarReplies }
+
+  func readCalendar(_ request: CalendarReadRequest) async throws -> CalendarReadReply {
+    calendarRequests.append(request)
+    guard !calendarReplies.isEmpty else { throw GenerationError.unsupported }
+    return calendarReplies.removeFirst()
+  }
 
   func nextTerminalMove(_ request: TerminalRequest) async throws -> TerminalMove {
     terminalRequests.append(request)

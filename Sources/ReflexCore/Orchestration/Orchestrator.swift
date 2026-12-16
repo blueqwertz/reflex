@@ -143,6 +143,9 @@ public actor Orchestrator {
     do {
       await deps.presenter.update(AgentStatus(phase: .planning, activity: text.planning, mind: .system2))
       let front = await deps.perceiver.frontmostApp()
+      if let outcome = try await runCalendarRead(request, front: front) {
+        return await finish(outcome, started: started, plan: nil)
+      }
       let key = PlanCache.Key(request: request, bundleId: front?.bundleId)
       if settings.planCache, let cache = deps.planCache, let cached = await cache.plan(for: key) {
         logger.notice("plan from cache (\(cached.steps.count) steps)")
@@ -454,6 +457,87 @@ public actor Orchestrator {
     return .done
   }
 
+  private func runCalendarRead(_ request: String, front: AppRef?) async throws -> TaskOutcome? {
+    guard let model = deps.reasoning ?? deps.planner, !RiskyRequest.matches(request),
+      CalendarRead.mayNeedCalendar(request) || earlier.last.map(CalendarRead.mayNeedCalendar) == true
+    else { return nil }
+    let applies = try? await CalendarRead.applies(to: request, earlier: earlier, decision: deps.decision)
+    try Task.checkCancellation()
+    guard applies == true else { return nil }
+    stats.decisionCalls += 1
+    await deps.presenter.update(AgentStatus(phase: .acting, activity: text.readingCalendar, mind: .system2))
+
+    let bundle = CalendarRead.bundleID
+    let app = if let front, front.bundleId == bundle { front } else { await deps.perceiver.runningApp(bundleId: bundle) }
+    var observation: AppObservation?
+    if let app {
+      observation = try await deps.perceiver.observe(app, includeScreenshot: settings.sendScreenshots)
+    }
+    if observation?.blocked == true, let app { return .failed(text.blocked(app)) }
+    if observation?.windowId == nil {
+      try Task.checkCancellation()
+      let report = try await deps.actuator.execute(
+        ActionCommand(action: .openApp(bundleId: bundle), app: nil, windowId: nil, target: .none,
+                      activate: !settings.workInBackground))
+      await logEntry(.action, stepId: "calendar", detail: "open_app via \(report.route)")
+      guard let app = report.app, app.bundleId == bundle else { return .failed(text.noApp) }
+      observation = try await deps.perceiver.observe(app, includeScreenshot: settings.sendScreenshots)
+    }
+    guard var view = observation else { return .failed(text.noApp) }
+    let now = Date()
+    var notes: [String] = []
+    let maxReads = 5
+    for read in 1...maxReads {
+      try Task.checkCancellation()
+      if view.blocked { return .failed(text.blocked(view.app)) }
+      guard let window = view.windowId else { return .failed(text.noApp) }
+      let input = CalendarReadRequest(
+        request: request, earlier: earlier, now: now, timezone: TimeZone.current.identifier, locale: settings.language,
+        windowTitle: view.windowTitle, content: Self.readableText(view.snapshot), screenshot: view.screenshot?.image,
+        earlierObservations: notes)
+      let reply: CalendarReadReply
+      do {
+        reply = try await timedReasoning(phase: "calendar-read", model: model) { try await model.readCalendar(input) }
+      } catch GenerationError.unsupported {
+        return nil
+      }
+      try Task.checkCancellation()
+      let action: Action
+      switch reply.next {
+      case .answer, .unavailable:
+        let answer = reply.text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !answer.isEmpty else { return .failed(text.calendarUnreadable) }
+        shownAnswer = answer
+        await deps.presenter.showAnswer(answer)
+        return .succeeded
+      case .scrollUp: action = Action(kind: .scroll, direction: .up)
+      case .scrollDown: action = Action(kind: .scroll, direction: .down)
+      case .earlier: action = .key("cmd+left")
+      case .later: action = .key("cmd+right")
+      case .week: action = .key("cmd+2")
+      case .today: action = .key("cmd+t")
+      }
+      guard read < maxReads else { break }
+      let dateTarget = switch reply.next {
+      case .earlier, .later: CalendarRead.dateTarget(reply.date ?? "", in: view.snapshot)
+      default: nil as ResolvedTarget?
+      }
+      let report = try await deps.actuator.execute(
+        ActionCommand(action: dateTarget == nil ? action : .press, app: view.app, windowId: window,
+                      target: dateTarget ?? .none))
+      await logEntry(.action, stepId: "calendar", detail: "\(reply.next.rawValue) via \(report.route)")
+      guard report.dispatched else { break }
+      try await sleep(.milliseconds(250))
+      let next = try await deps.perceiver.observe(view.app, includeScreenshot: settings.sendScreenshots)
+      if !next.blocked, next.snapshot?.elements == view.snapshot?.elements,
+        next.screenshot?.image.data == view.screenshot?.image.data
+      { break }
+      notes.append(reply.text)
+      view = next
+    }
+    return .failed(text.calendarUnreadable)
+  }
+
   // MARK: - Terminal
 
   /// A `terminal` step: a small agent loop. The model proposes one command at a time; commands
@@ -578,6 +662,8 @@ public actor Orchestrator {
 
   private func runUIStep(_ step: Step) async throws -> StepResult {
     var attempt = 0
+    // An earlier attempt acted and was judged unmet: its result may have appeared since.
+    var actedBefore = false
     while true {
       try Task.checkCancellation()
       attempt += 1
@@ -601,8 +687,14 @@ public actor Orchestrator {
       if axThin, canUseImages {
         observation = try await deps.perceiver.observe(app, includeScreenshot: true)
       }
-      let pre = StateComposer.preCheck(step: step, observation: observation, candidates: candidates, outline: outline)
+      let pre = StateComposer.preCheck(
+        step: step, observation: observation, candidates: candidates, outline: outline, alreadyDoneCheck: actedBefore)
       let r1 = try await decide(pre.request, step: step, phase: "pre")
+      if actedBefore, let done = r1[StateComposer.QuestionID.postcondition]?.yesProbability,
+        done >= policy.thresholds.postcondition
+      {
+        return .done
+      }
 
       var target: ResolvedTarget = .none
       if wantsElement {
@@ -656,6 +748,7 @@ public actor Orchestrator {
         }
       }
 
+      actedBefore = true
       switch try await postCheck(step, attempt: attempt, retryable: !outcomeUnknown) {
       case .done: return .done
       case .retry: continue
@@ -667,8 +760,14 @@ public actor Orchestrator {
 
   /// Polls after an action until the step is judged done, to be retried, or escalated.
   private func postCheck(_ step: Step, attempt: Int, retryable: Bool = true) async throws -> EscalationPolicy.PostAction {
-    var waits = 0
-    try await sleep(.milliseconds(Int(settings.settleDelay * 1000)))
+    var uncertainWaits = 0
+    let loadingDeadline = ContinuousClock.now.advanced(by: .seconds(10))
+    let navigates = step.action.kind == .openURL || step.action.kind == .openApp
+    let lookDeadline = ContinuousClock.now.advanced(by: .seconds(5))
+    let recheckDelay = Duration.seconds(min(max(settings.settleDelay, 0), 0.25))
+    // What the previous check saw. A screen that still changes between two checks is still
+    // loading, whatever System 1 says about the single picture it saw.
+    var previousView: [String]?
     while true {
       try Task.checkCancellation()
       await deps.presenter.update(AgentStatus(phase: .checking, activity: text.verifying, target: text.target(for: step), mind: .system1))
@@ -683,6 +782,9 @@ public actor Orchestrator {
         observation = try await deps.perceiver.observe(app, includeScreenshot: true)
       }
       let outline = observation.snapshot.map { deps.candidates.outline(of: $0, excludingPid: deps.ownPid, limit: 60) } ?? []
+      let view = [observation.windowTitle ?? observation.snapshot?.windowTitle ?? ""] + outline
+      let stillChanging = previousView.map { $0 != view } ?? false
+      previousView = view
       let request = StateComposer.postCheck(step: step, observation: observation, outline: outline)
       let r2 = try await decide(request, step: step, phase: "post")
       let nextChoice: String? = if case .choice(let c, _, _)? = r2[StateComposer.QuestionID.next] { c } else { nil }
@@ -692,11 +794,17 @@ public actor Orchestrator {
       let verdict = policy.judgePostAction(
         postcondition: r2[StateComposer.QuestionID.postcondition]?.yesProbability,
         anomaly: r2[StateComposer.QuestionID.anomaly]?.yesProbability, next: nextChoice,
-        attempt: attempt, waits: waits, retryable: isRetryable, nextDoneProbability: doneProbability,
-        intent: r2[StateComposer.QuestionID.intent]?.yesProbability)
-      if verdict == .wait {
-        waits += 1
-        try await sleep(.milliseconds(400 * waits))
+        attempt: attempt, waits: uncertainWaits, retryable: isRetryable, nextDoneProbability: doneProbability,
+        intent: r2[StateComposer.QuestionID.intent]?.yesProbability,
+        loadingWindowOpen: ContinuousClock.now < loadingDeadline,
+        settles: step.action.kind != .scroll,
+        maxAttempts: step.action.kind == .scroll ? max(policy.thresholds.maxAttempts, 5) : nil,
+        keepLooking: navigates && ContinuousClock.now < lookDeadline)
+      let loadingOpen = ContinuousClock.now < loadingDeadline
+      let unmet = verdict == .retry || verdict == .escalate(.postconditionFailed)
+      if verdict == .wait || (unmet && stillChanging && loadingOpen) {
+        if nextChoice != "wait" && !stillChanging { uncertainWaits += 1 }
+        try await sleep(recheckDelay)
         continue
       }
       return verdict

@@ -67,7 +67,7 @@ public struct ReflexSettings: Codable, Sendable, Equatable {
   // Execution.
   public var maxStepsPerTask: Int
   public var maxRepairsPerTask: Int
-  /// Seconds to wait after an action before the first post-check snapshot.
+  /// Seconds between post-check snapshots while waiting for the result, capped at 0.25.
   public var settleDelay: Double
   /// Max candidates sent to the decision model (≤ the model's limit).
   public var maxCandidates: Int
@@ -102,7 +102,7 @@ public struct ReflexSettings: Codable, Sendable, Equatable {
     language: String = "de",
     maxStepsPerTask: Int = 40,
     maxRepairsPerTask: Int = 3,
-    settleDelay: Double = 0.25,
+    settleDelay: Double = 0.15,
     maxCandidates: Int = 60
   ) {
     self.speech = speech

@@ -193,17 +193,41 @@ import Testing
 
   @Test func waitsWhileTheUIIsBusy() async throws {
     let decision = ScriptedDecision()
-    await decision.set(post: [(0.3, 0.0, "wait"), (0.4, 0.0, "wait"), (0.9, 0.0, "done")])
+    await decision.set(post: Array(repeating: (0.3, 0.0, "wait"), count: 5) + [(0.9, 0.0, "done")])
     let h = Harness(decision: decision)
     let result = await h.orchestrator.run(plan: Plan(goal: "g", steps: [pressNewNote()]), request: "r")
     #expect(result.outcome == .succeeded)
+    #expect(result.stats.escalations.isEmpty)
     #expect(await h.actuator.commands.count == 1)
-    #expect(result.stats.decisionCalls == 4)
+    #expect(result.stats.decisionCalls == 7)
+  }
+
+  @Test func delayedResultIsCheckedBeforeRepeatingAnAction() async throws {
+    let decision = ScriptedDecision()
+    await decision.set(post: [(0.1, 0.0, "retry"), (0.9, 0.0, "done")])
+    let h = Harness(decision: decision)
+    let result = await h.orchestrator.run(plan: Plan(goal: "g", steps: [pressNewNote()]), request: "r")
+    #expect(result.outcome == .succeeded)
+    #expect(result.stats.escalations.isEmpty)
+    #expect(await h.actuator.commands.count == 1)
+  }
+
+  /// Canvas: the page changed only after both post-checks; the retry's pre-check sees the goal
+  /// reached and does not click "Module" again.
+  @Test func retryFirstChecksWhetherTheGoalIsReached() async throws {
+    let decision = ScriptedDecision()
+    await decision.set(post: [(0.1, 0.0, "retry"), (0.1, 0.0, "retry"), (0.95, 0.0, "done")])
+    let h = Harness(decision: decision)
+    let result = await h.orchestrator.run(plan: Plan(goal: "g", steps: [pressNewNote()]), request: "r")
+    #expect(result.outcome == .succeeded)
+    #expect(result.stats.escalations.isEmpty)
+    #expect(await h.actuator.commands.count == 1)
   }
 
   @Test func noEffectIsRetriedOnce() async throws {
     let decision = ScriptedDecision()
-    await decision.set(post: [(0.1, 0.0, "retry"), (0.9, 0.0, "done")])
+    // Two post-checks, then the retry's pre-check (goal not reached), then the post-check.
+    await decision.set(post: [(0.1, 0.0, "retry"), (0.1, 0.0, "retry"), (0.1, 0.0, "retry"), (0.9, 0.0, "done")])
     let h = Harness(decision: decision)
     let result = await h.orchestrator.run(plan: Plan(goal: "g", steps: [pressNewNote()]), request: "r")
     #expect(result.outcome == .succeeded)
@@ -316,11 +340,9 @@ import Testing
 
   @Test func cancellingStops() async throws {
     let decision = ScriptedDecision()
-    // Wait forever (until cancelled).
+    // Keep reporting that the UI is loading until the run is cancelled.
     await decision.set(post: [(0.1, 0.0, "wait")])
-    var settings = ReflexSettings()
-    settings.thresholdsByModel["default"]?.maxWaits = 1_000_000
-    let h = Harness(decision: decision, settings: settings)
+    let h = Harness(decision: decision)
     let task = Task { await h.orchestrator.run(plan: Plan(goal: "g", steps: [pressNewNote()]), request: "r") }
     try await Task.sleep(for: .milliseconds(50))
     task.cancel()

@@ -38,7 +38,7 @@ public final class StatusPillModel {
     return status.target.map { "\(word) · \($0)" } ?? word
   }
 
-  /// The rest of a multi-line prompt (the shell command to confirm), shown below the pill.
+  /// The rest of a multi-line prompt (the shell command to confirm).
   var confirmDetail: String? {
     guard let confirmPrompt, let cut = confirmPrompt.firstIndex(of: "\n") else { return nil }
     let rest = confirmPrompt[confirmPrompt.index(after: cut)...].trimmingCharacters(in: .whitespacesAndNewlines)
@@ -112,6 +112,8 @@ public final class StatusPillPanel: NSPanel {
     // width. Resizing the window per text change grew it from the left edge and re-centered it
     // afterwards, which made the dot jump left and right. Transparent parts let clicks through.
     let host = NSHostingView(rootView: StatusPillView(model: model))
+    host.sizingOptions = []
+    host.autoresizingMask = [.width, .height]
     host.frame = NSRect(origin: .zero, size: Self.size)
     contentView = host
   }
@@ -122,8 +124,7 @@ public final class StatusPillPanel: NSPanel {
   /// While an answer card is shown: room for the card's text.
   static let expandedSize = NSSize(width: 680, height: 460)
 
-  /// The window grows only while an answer is shown, so the transparent strip at the top of the
-  /// screen stays small otherwise.
+  /// Answers and detailed confirmations need room below the compact pill.
   public var expanded = false {
     didSet { if expanded != oldValue { reposition() } }
   }
@@ -136,7 +137,8 @@ public final class StatusPillPanel: NSPanel {
     let screen = NSScreen.screens.first { $0.frame.contains(NSEvent.mouseLocation) } ?? NSScreen.main
     guard let screen else { return }
     let visible = screen.visibleFrame
-    let size = expanded ? Self.expandedSize : Self.size
+    let preferred = expanded ? Self.expandedSize : Self.size
+    let size = NSSize(width: min(preferred.width, visible.width - 8), height: min(preferred.height, visible.height - 8))
     let frame = NSRect(
       x: (visible.midX - size.width / 2).rounded(), y: visible.maxY - size.height - 4,
       width: size.width, height: size.height)
@@ -152,19 +154,11 @@ struct StatusPillView: View {
 
   var body: some View {
     VStack(alignment: .leading, spacing: 0) {
-      header
       if let detail = model.confirmDetail {
-        Text(detail)
-          .font(.system(size: 12, design: .monospaced))
-          .foregroundStyle(.white.opacity(0.9))
-          .lineLimit(8)
-          .truncationMode(.middle)
-          .textSelection(.enabled)
-          .frame(maxWidth: 560, alignment: .leading)
-          .fixedSize(horizontal: false, vertical: true)
-          .padding(.horizontal, 14)
-          .padding(.bottom, 12)
+        commandConfirmation(detail)
           .transition(.opacity.combined(with: .move(edge: .top)))
+      } else {
+        header
       }
       if let answer = model.answer {
         AnswerCard(text: answer, german: model.german, close: model.onCloseAnswer)
@@ -174,7 +168,6 @@ struct StatusPillView: View {
     .background(RoundedRectangle(cornerRadius: 20, style: .continuous).fill(Color.black.opacity(0.82)))
     .overlay(RoundedRectangle(cornerRadius: 20, style: .continuous).strokeBorder(Color.white.opacity(0.12)))
     .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
-    .fixedSize()
     // One spring drives the width, the text swap, the buttons and the card together.
     .animation(.spring(duration: 0.45, bounce: 0.18), value: line)
     .animation(.spring(duration: 0.45, bounce: 0.18), value: model.dot)
@@ -182,6 +175,54 @@ struct StatusPillView: View {
     .animation(.spring(duration: 0.5, bounce: 0.15), value: model.answer)
     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
     .padding(.top, 4)
+  }
+
+  private func commandConfirmation(_ command: String) -> some View {
+    VStack(alignment: .leading, spacing: 10) {
+      ViewThatFits(in: .vertical) {
+        commandText(command)
+        ScrollView {
+          commandText(command)
+        }
+        .scrollBounceBehavior(.basedOnSize)
+      }
+      .frame(maxHeight: 340)
+      HStack(spacing: 6) {
+        Spacer()
+        confirmationButtons
+      }
+    }
+    .padding(14)
+    .frame(maxWidth: 560)
+    .padding(.horizontal, 4)
+  }
+
+  private func commandText(_ command: String) -> some View {
+    VStack(alignment: .leading, spacing: 10) {
+      HStack(alignment: .firstTextBaseline, spacing: 10) {
+        PulsingDot(color: color(model.dot), pulsing: false)
+        Text(line)
+          .font(.system(size: 13, weight: .medium))
+          .foregroundStyle(.white)
+      }
+      Text(command)
+        .font(.system(size: 12, design: .monospaced))
+        .foregroundStyle(.white.opacity(0.9))
+        .textSelection(.enabled)
+    }
+    .frame(maxWidth: .infinity, alignment: .leading)
+    .fixedSize(horizontal: false, vertical: true)
+  }
+
+  private var confirmationButtons: some View {
+    Group {
+      Button(model.confirmLabels?.yes ?? (model.german ? "Bestätigen" : "Confirm")) { model.onConfirm(true) }
+        .buttonStyle(PillButtonStyle(prominent: true))
+        .transition(.blurReplace)
+      Button(model.confirmLabels?.no ?? (model.german ? "Abbrechen" : "Cancel")) { model.onConfirm(false) }
+        .buttonStyle(PillButtonStyle(prominent: false))
+        .transition(.blurReplace)
+    }
   }
 
   /// The one-line pill: dot, status text, badge and buttons. A height-40 rounded rectangle with
@@ -213,12 +254,7 @@ struct StatusPillView: View {
       }
 
       if model.confirmPrompt != nil {
-        Button(model.confirmLabels?.yes ?? (model.german ? "Bestätigen" : "Confirm")) { model.onConfirm(true) }
-          .buttonStyle(PillButtonStyle(prominent: true))
-          .transition(.blurReplace)
-        Button(model.confirmLabels?.no ?? (model.german ? "Abbrechen" : "Cancel")) { model.onConfirm(false) }
-          .buttonStyle(PillButtonStyle(prominent: false))
-          .transition(.blurReplace)
+        confirmationButtons
       } else if !model.dot.fadesOut && model.dot != .error {
         Button {
           model.onStop()
@@ -232,6 +268,7 @@ struct StatusPillView: View {
     .padding(.leading, 14)
     .padding(.trailing, 6)
     .frame(height: 40)
+    .fixedSize(horizontal: true, vertical: false)
   }
 
   private func color(_ dot: StatusDot) -> Color {

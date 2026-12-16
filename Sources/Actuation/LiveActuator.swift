@@ -102,15 +102,18 @@ public actor LiveActuator: Actuator {
     }
   }
 
-  /// Chromium browsers and Electron apps accept AX text only on the surface (see ActionMapper).
+  /// Chromium browsers, Electron apps and CEF apps (Spotify) accept AX text only on the surface
+  /// (see ActionMapper): Spotify's search field showed the AX-inserted text but never searched.
   @MainActor
   static func needsKeyEvents(_ app: AppRef) -> Bool {
     if let id = app.bundleId, ActionMapper.keyEventBundlePrefixes.contains(where: { id.hasPrefix($0) }) {
       return true
     }
     guard let bundle = NSRunningApplication(processIdentifier: pid_t(app.pid))?.bundleURL else { return false }
-    let electron = bundle.appendingPathComponent("Contents/Frameworks/Electron Framework.framework")
-    return FileManager.default.fileExists(atPath: electron.path)
+    let frameworks = bundle.appendingPathComponent("Contents/Frameworks")
+    return ["Electron Framework.framework", "Chromium Embedded Framework.framework"].contains {
+      FileManager.default.fileExists(atPath: frameworks.appendingPathComponent($0).path)
+    }
   }
 
   // MARK: System actions
@@ -124,7 +127,7 @@ public actor LiveActuator: Actuator {
   }
 
   private func openURL(_ action: Action, activate: Bool) async throws -> ActionReport {
-    guard let raw = action.url, let url = URL(string: raw), url.scheme != nil else {
+    guard let raw = action.url, let url = URL(string: ActionMapper.normalizedURL(raw)), url.scheme != nil else {
       throw ActuationError.unsupported("invalid url")
     }
     let app = try await Self.open(url, activate: activate)

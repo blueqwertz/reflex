@@ -297,6 +297,15 @@ extension ClaudeReasoningModel: TranscriptCleaning {
 }
 
 extension ClaudeReasoningModel {
+  public func readCalendar(_ request: CalendarReadRequest) async throws -> CalendarReadReply {
+    try await callTool(
+      ClaudePlanSchema.calendarToolDefinition, name: ClaudePlanSchema.calendarTool,
+      content: Self.userContent(ClaudePlanSchema.calendarPrompt(request), screenshot: request.screenshot),
+      system: ClaudePlanSchema.calendarRules + "\nAnswer only by calling the tool.") {
+        try $0.decode(CalendarReadReply.self)
+      }
+  }
+
   public func nextTerminalMove(_ request: TerminalRequest) async throws -> TerminalMove {
     try await callTool(
       ClaudePlanSchema.terminalToolDefinition, name: ClaudePlanSchema.terminalTool,

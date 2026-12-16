@@ -61,9 +61,14 @@ public struct AppObservation: Sendable, Equatable {
 
 public protocol Perceiver: Sendable {
   func frontmostApp() async -> AppRef?
+  func runningApp(bundleId: String) async -> AppRef?
   func runningAppNames() async -> [String]
   /// Snapshot (and optionally a screenshot) of the app's main window.
   func observe(_ app: AppRef, includeScreenshot: Bool) async throws -> AppObservation
+}
+
+extension Perceiver {
+  public func runningApp(bundleId: String) async -> AppRef? { nil }
 }
 
 /// One element the decision model may pick.
