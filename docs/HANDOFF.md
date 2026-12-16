@@ -1,11 +1,13 @@
 # Übergabe: Mac Computer-Use-Agent „Reflex“ (Arbeitstitel)
 
 > Zweck dieses Dokuments: vollständiger Kontext für einen Coding Agent, der die erste lauffähige Version baut.
-> Stand: 15.12.2026. Alles mit **(prüfen)** ist nicht verifiziert und muss vor der Nutzung gegen Doku/Code geprüft werden.
+> Stand: 16.12.2026. Alles mit **(prüfen)** ist nicht verifiziert und muss vor der Nutzung gegen Doku/Code geprüft werden.
 >
 > **Revision 1 (15.12.2026):** §2–§4 (und abhängige Stellen in §6.5, §7, §8, §9, §12, §13) nach der Code-Analyse der Referenz-Projekte überarbeitet (Details und Begründung: [`REUSE-ANALYSIS.md`](REUSE-ANALYSIS.md)). Kurz: Wahrnehmung und Ausführung kommen 1:1 aus dem **Computer-use-Treiber von Atd** (eigener Hilfsprozess), der virtuelle Cursor 1:1 aus **open-computer-use**. **AXorcist entfällt.** Die Status-Pille bauen wir selbst.
 >
 > **Revision 2 (15.12.2026):** Spracheingabe lokal und live mit **Cohere Transcribe 2** über **FluidAudio** (Details: [`VOICE.md`](VOICE.md)); §3, §4, §7, §9 angepasst. Neuer Grundsatz in **§11: Jedes Modell (Sprache, Entscheidung, Denken) ist austauschbar**, damit wir immer das beste aktuelle Modell nutzen können.
+
+> **Revision 3 (16.12.2026):** §6 beschreibt Jev-Routing, delegierte Teilziele, Ladebudget, spekulative AX-Schreibvorgänge und den aufklappbaren Verlauf. Die Mac-Abnahme steht in §6.7.
 
 ---
 
@@ -16,7 +18,7 @@ Eine native macOS-App (SwiftUI), die per Hotkey ein Spotlight-artiges Eingabefel
 Kern-Idee (das eigentlich Neue): **System 2 und System 1 arbeiten zusammen**, nicht entweder/oder.
 
 - **System 2 = Claude** (generativ, „Thinking“): versteht die Absicht, plant den Ablauf, formuliert für jeden Schritt, *woran* man Erfolg erkennt, und greift ein, wenn etwas Unerwartetes passiert.
-- **System 1 = Jev** von TypeSafe AI (Entscheidungsmodell, ~100–150 ms, liefert typisierte Antworten mit Wahrscheinlichkeiten): führt die Schritte aus, also *welches Element*, *ist es erledigt*, *ist das riskant*, *ist etwas schiefgelaufen*.
+- **System 1 = Jev** von TypeSafe AI (Entscheidungsmodell, ~100–150 ms, liefert typisierte Antworten mit Wahrscheinlichkeiten): wählt bei einfachen Aufträgen Aktion und Ziel, führt Teilziele aus und prüft das Ergebnis.
 
 Analogie Mensch: Man überlegt sich einmal bewusst, wie man eine Überweisung macht (System 2). Das Klicken, Erkennen und Weitermachen läuft danach automatisch (System 1). Nur wenn etwas Ungewohntes auftaucht, denkt man wieder bewusst nach.
 
@@ -157,21 +159,23 @@ Beispiel (aus der Quickstart-Doku, gekürzt):
 
 ### 6.1 Rollen
 
-**System 2 (Claude) ist der „Compiler“.** Aus der Nutzeranfrage + aktuellem Kontext (aktive App, Fensterliste, ggf. Screenshot) erzeugt Claude einen **Plan** als JSON. Der Plan beschreibt nicht nur *was* zu tun ist, sondern liefert System 1 auch die **Prüffragen** für jeden Schritt. Claude schreibt also die Jev-Fragen.
+**Einstieg seit Revision 3.** Nach Sonderpfaden und gegebenenfalls einem Cache-Treffer fragt der Orchestrator Jev nach einer einzelnen Aktion für die volle Anfrage. Die Auswahl enthält ausführbare lokale Alternativen aus der aktuellen AX-Ansicht und expliziten Namen, Adressen oder Textliteralen. Jev kann die Auswahl ablehnen. Bei unterstütztem Score muss auch die Schwierigkeit klar am einfachen Ende der Skala liegen. Bekannte Risikosignale gehen direkt zur Planung. Eine unsichere erste Auswahl führt zu einem Claude-Plan. Scheitert eine bereits gewählte Aktion, erhält die Reparatur den aktuellen Zustand und die bisherigen Prüfungen.
 
-**System 1 (Jev) ist der „Executor-Verstand“.** Pro Schritt beantwortet ein einziger gebündelter Jev-Call:
+**System 2 (Claude) erzeugt bei Bedarf einen geordneten JSON-Plan.** Die Schritte geben je ein überprüfbares Teilziel vor. `delegate` lässt Jev dafür Aktion und Ziel im aktuellen Fenster bestimmen. Explizite Aktionen bleiben für Navigation, Tastenkürzel, riskante Wirkungen und Spezialwerkzeuge verfügbar. Der Orchestrator arbeitet die Teilziele der Reihe nach ab. Falls ein Schritt endgültig scheitert oder der Plan nicht mehr passt, erhält Claude die abgeschlossenen Schritt-IDs und kann den verbleibenden Ablauf ersetzen.
+
+**System 1 (Jev) prüft vor der Aktion.** Ein gebündelter Aufruf bewertet:
 1. **Grounding**: Welches Element ist gemeint? (`choice` über Kandidaten aus dem AX-Baum; sonst `box` auf dem Screenshot)
 2. **Risiko**: Ist die Aktion senden/löschen/zahlen/irreversibel? (`noul`)
 3. **Vorbedingung**: Ist der erwartete Zustand gegeben (richtige App/Fenster/Dialog)? (`noul`)
 
-Nach der Aktion ein zweiter Call:
+Nach der Aktion prüft Jev den Zustand und empfiehlt das weitere Vorgehen:
 4. **Verifikation**: Ist die Nachbedingung erfüllt? (`noul`)
-5. **Anomalie**: Ist ein unerwarteter Dialog, Fehler oder Ladezustand sichtbar? (`noul`)
+5. **Anomalie**: Ist ein unerwarteter Dialog oder Fehler sichtbar? (`noul`)
 6. **Weiter**: `choice` {`done`, `wait`, `retry`, `escalate`}
 
-**Eskalation (System 1 → System 2)** nur bei Bedarf, mit vollem Kontext (Plan, Schritt, AX-Kandidaten, Screenshot, Jev-Antworten). Claude antwortet mit einem **Plan-Patch** (Schritte ersetzen/einfügen), einer Rückfrage an den Nutzer oder Abbruch.
+**Eskalation (System 1 → System 2)** nur bei Bedarf, mit vollem Kontext (Plan, Schritt, AX-Kandidaten, Screenshot, Jev-Antworten). Claude antwortet mit einem **Plan-Patch** (Schritte ersetzen/einfügen), einer Rückfrage an den Nutzer einem bestätigten Erfolg oder Abbruch.
 
-### 6.2 Plan-Schema (Vorschlag)
+### 6.2 Plan-Schema
 
 ```json
 {
@@ -182,13 +186,13 @@ Nach der Aktion ein zweiter Call:
       "intent": "Notizen-App öffnen",
       "action": { "kind": "open_app", "bundleId": "com.apple.Notes" },
       "precondition": "—",
-      "postcondition": "Das Notizen-Fenster ist im Vordergrund sichtbar",
+      "postcondition": "Ein Notizen-Fenster ist sichtbar",
       "risk": "none"
     },
     {
       "id": "s2",
       "intent": "Neue Notiz anlegen",
-      "action": { "kind": "press" },
+      "action": { "kind": "delegate" },
       "target": { "description": "Button zum Erstellen einer neuen Notiz", "roleHint": "AXButton", "textHints": ["Neue Notiz", "New Note"] },
       "precondition": "Notizen ist aktiv, keine modale Abfrage offen",
       "postcondition": "Eine leere neue Notiz ist geöffnet und hat den Textcursor",
@@ -206,28 +210,29 @@ Nach der Aktion ein zweiter Call:
 }
 ```
 
-`action.kind` (v1): `open_app`, `press`, `type`, `set_value`, `key` (Tastenkürzel), `scroll`, `menu` (Menüpfad), `open_url`, `wait`. `risk`: `none` | `reversible` | `irreversible` (senden, löschen, zahlen, veröffentlichen, Formular absenden).
+`action.kind`: `delegate`, `open_app`, `press`, `type`, `set_value`, `key`, `scroll`, `menu`, `open_url`, `wait`, `generate`, `show`, `terminal`. `risk`: `none` | `reversible` | `irreversible` (senden, löschen, zahlen, veröffentlichen, Formular absenden).
 
 ### 6.3 Ausführungsschleife (Pseudocode)
 
 ```
-plan = System2.plan(request, context)
-for step in plan.steps:
-    attempts = 0
-    loop:
-        snap   = Perception.snapshot(focusApp)          // AX + optional Screenshot
-        cands  = CandidateBuilder.build(snap, step.target) // ≤ 255, siehe 6.5
-        r1     = System1.decide(state(snap, step, cands), questions: grounding, risk, precondition)
-        if needsEscalation(r1): patch = System2.repair(...); apply; continue
-        if step.risk == irreversible || r1.risk > 0.5: await User.confirm(step) else abort
-        UI.moveCursor(to: target); Actuation.perform(step.action, target)
-        snap2  = Perception.snapshot(focusApp) (nach kurzer Settle-Zeit / AX-Observer)
-        r2     = System1.decide(state(snap2, step), questions: postcondition, anomaly, next)
-        switch r2.next:
-            done     -> break
-            wait     -> sleep(backoff); continue
-            retry    -> attempts += 1; if attempts > 2 -> escalate
-            escalate -> patch = System2.repair(...); apply
+plan = cachedPlan(request, app)
+if no plan and request seems safe:
+    plan = System1.chooseSingleAction(request, currentUI)
+if no plan:
+    plan = System2.plan(request, context)
+
+while plan has remaining steps:
+    step = nextStep(plan)
+    if step.kind == delegate: step = System1.chooseLocalAction(step, currentUI)
+    if step ready:
+        target = groundWithAXOrBox(step)
+        checkPreconditionAndConfirmRisk(step, target)
+        perform(step, target)
+        if successor eligible: checkPreviousStateWhileWritingSuccessor()
+        result = verifyWithBackoffUntilDoneRetryOrDeadline()
+        repeat only known repeatable actions within their retry budget
+    if step permanently failed or plan no longer fits:
+        apply System2.repair(plan, step, completed, currentUI, checks)
 ```
 
 ### 6.4 Eskalationsregeln (Startwerte, per Log tunen)
@@ -235,11 +240,12 @@ for step in plan.steps:
 | Signal | Startschwelle | Folge |
 |---|---|---|
 | Grounding `confidence` | < 0,85 | zuerst `box` auf Screenshot versuchen; dann System 2 |
-| Abstand Top-1 zu Top-2 in `probabilities` | < 0,30 | System 2 (mehrdeutig) |
+| Abstand Top-1 zu Top-2 in `probabilities` | < 0,30 | Box-Fallback versuchen, danach System 2 (mehrdeutig) |
 | `precondition` | < 0,5 | System 2 (falscher Zustand) |
 | `risk` | > 0,5 oder Plan sagt `irreversible` | **immer Nutzerbestätigung**, nie automatisch |
 | `postcondition` nach Aktion | < 0,8 nach 2 Versuchen | System 2 |
 | `anomaly` | > 0,6 | System 2 |
+| Laden dauert bis zur Deadline | `maxWaitSeconds` (10 s) | System 2 mit `loadingTimedOut` |
 
 Schwellen als Konfiguration, nicht hart codiert.
 
@@ -257,6 +263,22 @@ Schwellen als Konfiguration, nicht hart codiert.
 Erfolgreich abgelaufene Pläne als parametrisierte **Routinen** speichern. Beim nächsten ähnlichen Auftrag wählt Jev (`choice` über bekannte Routinen + `none`) direkt eine Routine aus, und System 2 wird übersprungen. So entsteht echte Automatisierung durch Wiederholung, wie beim Menschen.
 
 ---
+
+### 6.7 Betrieb und Mac-Abnahme (Revision 3)
+
+- `maxWaitSeconds` steht unter Einstellungen → Datenschutz bei den Bildschirmprüfungen. Standard sind 10 Sekunden pro Aktion ab Rückkehr des Treibers, einstellbar von 0 bis 120. Das Backoff startet mit `settleDelay` und verdoppelt sich bis auf 2 Sekunden. Bei 0 gibt es eine Prüfung ohne Polling. Während Jev Laden meldet, wird beobachtet, ohne die Aktion erneut zu senden. Eine bestätigte Wirkung, ein Fehler und ausgeschöpfte Ladezeit erscheinen als eigene Ergebnisse im Verlauf. Der Start einer App kann schon im Treiber warten.
+- Visuelles Grounding behält die gesamte Box in globalen Bildschirmkoordinaten. Der Treiber leitet den Klickpunkt daraus ab. Die Prüfung kann die Lage des ursprünglichen Ziels berücksichtigen. Bei spekulativem Fokus kann Jev zusätzlich die Box des fokussierten Feldes liefern und Reflex vergleicht sie mit dem AX-Ziel.
+- Die spekulative Ausführung unterstützt einen Fokus-Klick mit nachfolgendem AX-Schreiben ins eindeutig identifizierte Feld sowie zwei unabhängige Wertänderungen in unterschiedlichen AX-Textfeldern. Bei einem leeren Feld ist dabei auch eine gewöhnliche Texteingabe ohne Zeilenumbruch möglich. Jev prüft eine Aufnahme von vor dem zweiten Schreibvorgang. Bei negativer Prüfung setzt Reflex den vorherigen Wert am selben Feld zurück, prüft die Wiederherstellung und fährt sequenziell fort. Bei unklarem Schreibausgang oder unbestätigter Wiederherstellung erhält System 2 den Zustand zur Reparatur. Schritte mit Vorbedingung, Tastatur- und Submit-Ereignisse und visuell allein adressierte Eingaben laufen sequenziell. Ein Nutzungsstopp beendet den Lauf und startet keine weitere Eingabe, auch wenn bereits ein spekulativer Wert geschrieben wurde.
+- Der Menüleistenpunkt **Verlauf** öffnet die Läufe. Der Lauf und seine einzelnen Ereignisse lassen sich aufklappen. Die Daten stammen aus den bisherigen JSONL-Dateien unter `Logs`; vorhandene Einträge bleiben lesbar. Die Bilder selbst hängen weiterhin von der Einstellung zum Speichern von Protokollbildern ab. Diktatkorrektur und direkt gestreamte Antworten liegen außerhalb des Orchestrator-Verlaufs.
+
+**Auf dem Mac prüfen**
+
+1. Branch `dev/s1-s2-hand-brain` holen. `scripts/build-app.sh Debug` und anschließend `open build/DerivedData/Build/Products/Debug/Reflex.app` ausführen. AX- und Bildschirmaufnahme-Rechte für den Build prüfen.
+2. In einem sichtbaren Fenster einen einzelnen ungefährlichen Klick oder Scrollauftrag eingeben. Im Verlauf zunächst S1 `route`, dann Aktion und Prüfung erwarten. Einen mehrteiligen Auftrag in Notizen ausführen und einen geordneten Plan mit Teilzielen sowie S2-Reparaturen nur bei einem endgültigen Fehlschlag beobachten.
+3. Eine Seite mit verzögertem Zustandswechsel öffnen. Bei einem kurzen Ladebudget auf `loadingTimedOut` achten und bei längerem Budget prüfen, dass Jev erneut beobachtet, ohne erneut zu klicken. Während einer Ladeprüfung Stop testen.
+4. Eine geplante Sequenz mit zwei sichtbaren, eindeutig adressierbaren AX-Feldern und eine Fokus-plus-Text-Sequenz prüfen. Im Verlauf auf `speculative-post` beziehungsweise `speculative-focus`, `speculative-write` und bei negativer Prüfung auf `speculative-rollback` achten. Zusätzlich Chromium/Electron mit abhängiger Eingabe und Return prüfen.
+5. Alte und neue Läufe aufklappen. S1-Fragen und Antworten, S2-Plan und Reparatur, Aktionsparameter, Boxkoordinaten, Zeitstempel, Dauer und Wartezeiten prüfen. Live-Qualität und Latenz der Jev-Auswahl und der Claude-Teilziele gehören in die Mac-Messung.
+
 
 ## 7. UI-Spezifikation
 
