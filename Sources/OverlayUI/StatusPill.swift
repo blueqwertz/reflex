@@ -148,6 +148,8 @@ public final class StatusPillPanel: NSPanel {
 
 struct StatusPillView: View {
   @Bindable var model: StatusPillModel
+  /// Measured height of the command confirmation's text.
+  @State private var commandHeight: CGFloat = 0
 
   /// Text shown in the pill; a change animates the text and the pill's width.
   private var line: String { model.line }
@@ -179,14 +181,14 @@ struct StatusPillView: View {
 
   private func commandConfirmation(_ command: String) -> some View {
     VStack(alignment: .leading, spacing: 10) {
-      ViewThatFits(in: .vertical) {
+      // The text's own height, capped: ViewThatFits measured the unwrapped text and picked a
+      // layout that filled the whole expanded window, with the prompt floating in its middle.
+      ScrollView {
         commandText(command)
-        ScrollView {
-          commandText(command)
-        }
-        .scrollBounceBehavior(.basedOnSize)
+          .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { commandHeight = $0 }
       }
-      .frame(maxHeight: 340)
+      .scrollBounceBehavior(.basedOnSize)
+      .frame(height: min(max(commandHeight, 20), 340), alignment: .top)
       HStack(spacing: 6) {
         Spacer()
         confirmationButtons
