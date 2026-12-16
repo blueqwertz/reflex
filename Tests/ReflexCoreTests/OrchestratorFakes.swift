@@ -62,8 +62,12 @@ actor FakePerceiver: Perceiver {
       snapshot.elements[2].value = draftValues.count > 1 ? draftValues.removeFirst() : draftValues[0]
       snapshot.elements[2].identifier = "ChatBar_ComposerTextView"
       snapshot.elements[0].frame = DriverRect(x: 0, y: 0, width: 900, height: 800)
-      snapshot.elements.append(DriverElement(index: 4, role: "AXHeading", label: "Lion",
+      snapshot.elements.append(DriverElement(index: 4, role: "AXButton", label: "Lion",
         frame: DriverRect(x: 400, y: 20, width: 120, height: 24)))
+      snapshot.elements.append(DriverElement(index: 5, role: "AXGroup", label: "\u{200E}Messages in chat with Lion"))
+      snapshot.elements.append(DriverElement(index: 6, role: "AXGroup", label: "\u{200E}List of chats"))
+      snapshot.elements.append(DriverElement(index: 7, parentIndex: 6, role: "AXStaticText", label: "Lion",
+        frame: DriverRect(x: 10, y: 160, width: 250, height: 60)))
     }
     return AppObservation(
       app: app, windowId: 11, windowTitle: "Notizen", snapshot: snapshot,

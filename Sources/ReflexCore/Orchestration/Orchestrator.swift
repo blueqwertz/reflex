@@ -1193,6 +1193,15 @@ public actor Orchestrator {
       var observation = try await observe(app, includeScreenshot: spatial && canUseImages)
       if observation.blocked { return .failed(text.blocked(app)) }
 
+      // A cached plan may ask to open the selected conversation again. Its sidebar row
+      // and header can have identical names, so check the destination before grounding.
+      if draft != nil, DraftPolicy.alreadyOpen(step, in: observation) {
+        await logEntry(.postCheck, stepId: step.id, reason: "already-there",
+          detail: "Requested WhatsApp chat already active")
+        stats.verifiedChecks = (stats.verifiedChecks ?? 0) + 1
+        return .done
+      }
+
       // Before the action: grounding, risk, precondition in one call.
       let wantsElement = step.action.kind.needsElement || (step.action.kind == .scroll && step.target != nil)
       let candidates = (wantsElement ? observation.snapshot : nil).map {
