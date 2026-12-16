@@ -34,13 +34,26 @@ enum AXSnapshotBuilder {
     var elements: [DriverElement] = []
     var refs: [(index: Int, element: AXUIElement)] = []
     var truncated = false
+    // REFLEX PATCH: subtrees lying entirely outside the window are walked after everything on
+    // screen. A long PDF in Preview exposes ~14,000 off-screen page elements before the toolbar,
+    // so a depth-first walk spent the whole budget on them and never reached the page field.
+    var windowFrame: CGRect?
+    var deferred: [(element: AXUIElement, scan: Scan, depth: Int, parent: Int?)] = []
 
-    func visit(_ element: AXUIElement, depth: Int, emittedParent: Int?) {
+    func visit(
+      _ element: AXUIElement, scan known: Scan? = nil, depth: Int, emittedParent: Int?,
+      mayDefer: Bool
+    ) {
       if elements.count >= maxElements {
         truncated = true
         return
       }
-      let scan = batchScan(element)
+      let scan = known ?? batchScan(element)
+      if depth == 0 { windowFrame = scan.frame }
+      if mayDefer, depth > 0, isOutside(scan.frame, of: windowFrame) {
+        deferred.append((element, scan, depth, emittedParent))
+        return
+      }
       var parentForChildren = emittedParent
       if let role = scan.role, shouldEmit(role: role, scan: scan, element: element) {
         let index = elements.count
@@ -52,13 +65,28 @@ enum AXSnapshotBuilder {
       }
       guard depth < maxDepth else { return }
       for child in AXBindings.copyElements(element, kAXChildrenAttribute as String) {
-        visit(child, depth: depth + 1, emittedParent: parentForChildren)
+        visit(child, depth: depth + 1, emittedParent: parentForChildren, mayDefer: mayDefer)
       }
     }
 
-    visit(window, depth: 0, emittedParent: nil)
+    visit(window, depth: 0, emittedParent: nil, mayDefer: true)
+    for item in deferred {
+      if elements.count >= maxElements {
+        truncated = true
+        break
+      }
+      visit(item.element, scan: item.scan, depth: item.depth, emittedParent: item.parent,
+        mayDefer: false)
+    }
     let reason = degradedReason(elements: elements, truncated: truncated)
     return Result(elements: elements, refs: refs, degradedReason: reason)
+  }
+
+  /// True when `frame` is known and does not touch the window. Elements without a frame, and
+  /// zero-sized ones inside the window, count as on screen.
+  static func isOutside(_ frame: CGRect?, of window: CGRect?) -> Bool {
+    guard let frame, let window, !window.isEmpty else { return false }
+    return !window.insetBy(dx: -1, dy: -1).intersects(frame.insetBy(dx: -1, dy: -1))
   }
 
   private struct Scan {

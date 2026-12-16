@@ -33,6 +33,9 @@ Every change is marked in code with `// REFLEX PATCH: <reason>`.
    through SkyLight for Chromium-family targets (Chrome, Electron, CEF). The dual post
    (SkyLight + public `postToPid`) delivered every key twice there: `cmd+t` in Obsidian opened
    two tabs (Mac test 2.9). AppKit targets keep the dual post.
+2. `AX/AXSnapshotBuilder.swift`: subtrees whose frame lies entirely outside the window are
+   walked after the on-screen tree, so off-screen content (the ~14,000 page elements of a long
+   PDF in Preview) no longer uses up `maxElements` before the toolbar is reached.
 
 Known upstream strings left as they are (no functional effect for Reflex):
 - `DriverLog.computer` logs under subsystem `com.junerdd.ai`, stderr lines are prefixed
